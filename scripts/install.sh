@@ -43,6 +43,7 @@ apt-get install -y \
   python3-pip \
   python3-venv \
   git \
+  ffmpeg \
   openssl
 
 info "Note: Chromium is pre-installed on Raspberry Pi OS. If missing, run: sudo apt-get install -y chromium"
@@ -74,6 +75,7 @@ info "Setting up Python virtual environment..."
 python3 -m venv "${APP_DIR}/.venv"
 "${APP_DIR}/.venv/bin/pip" install --upgrade pip -q
 "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt" -q
+"${APP_DIR}/.venv/bin/pip" install --quiet --upgrade yt-dlp
 
 # -----------------------------------------------------------------------------
 # 5. Data and media directories

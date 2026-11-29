@@ -4,7 +4,8 @@ WORKDIR /app
 
 # Install dependencies first for layer caching
 COPY requirements.txt /app/requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt \
+    && pip install --quiet --upgrade yt-dlp
 
 # Copy application source (see .dockerignore for exclusions)
 COPY . /app
