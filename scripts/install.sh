@@ -75,7 +75,7 @@ info "Setting up Python virtual environment..."
 python3 -m venv "${APP_DIR}/.venv"
 "${APP_DIR}/.venv/bin/pip" install --upgrade pip -q
 "${APP_DIR}/.venv/bin/pip" install -r "${APP_DIR}/requirements.txt" -q
-"${APP_DIR}/.venv/bin/pip" install --quiet --upgrade yt-dlp
+"${APP_DIR}/.venv/bin/pip" install --quiet --upgrade 'yt-dlp[default]'
 
 # -----------------------------------------------------------------------------
 # 5. Data and media directories

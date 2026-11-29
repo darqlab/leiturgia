@@ -89,7 +89,7 @@ git tag -v "$TAG" >/dev/null 2>&1 || { write_status bad-signature; exit 1; }
 
 git checkout -q "tags/$TAG"
 .venv/bin/pip install --quiet -r requirements.txt
-.venv/bin/pip install --quiet --upgrade yt-dlp || echo "[leiturgia-update] warning: yt-dlp upgrade failed" >&2
+.venv/bin/pip install --quiet --upgrade 'yt-dlp[default]' || echo "[leiturgia-update] warning: yt-dlp upgrade failed" >&2
 systemctl restart leiturgia
 
 # Health poll: 15 attempts, 2 seconds apart.
@@ -104,7 +104,7 @@ done
 # Auto-revert: health check never passed — roll back to the previous version.
 git checkout -q "$CURRENT"
 .venv/bin/pip install --quiet -r requirements.txt
-.venv/bin/pip install --quiet --upgrade yt-dlp || echo "[leiturgia-update] warning: yt-dlp upgrade failed" >&2
+.venv/bin/pip install --quiet --upgrade 'yt-dlp[default]' || echo "[leiturgia-update] warning: yt-dlp upgrade failed" >&2
 systemctl restart leiturgia
 
 if curl -fsS http://127.0.0.1:5000/api/health >/dev/null; then

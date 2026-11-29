@@ -13,7 +13,7 @@ cd "${APP_DIR}"
 python3 -m venv .venv
 .venv/bin/pip install --upgrade pip -q
 .venv/bin/pip install -r requirements.txt -q
-.venv/bin/pip install --quiet --upgrade yt-dlp
+.venv/bin/pip install --quiet --upgrade 'yt-dlp[default]'
 
 mkdir -p \
   media/images \
