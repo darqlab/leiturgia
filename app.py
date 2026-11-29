@@ -1898,7 +1898,7 @@ def _yt_budget_error(item_id, sid):
 
 
 def _yt_download_task(url, quality, item_id, sid):
-    if not _FFMPEG and _YT_ID_RE.search(url):
+    if not _FFMPEG and quality != 'audio' and _YT_ID_RE.search(url):
         socketio.emit('yt:error', {
             'item_id': item_id,
             'message': 'ffmpeg is required to download from YouTube — ask your administrator to install it',
