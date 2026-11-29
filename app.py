@@ -1816,7 +1816,9 @@ _FFMPEG = _shutil.which('ffmpeg')
 
 try:
     import yt_runtime
-    logger_media.info(yt_runtime.runtime_log_message(yt_runtime.detect_js_runtime()))
+    _rt = yt_runtime.detect_js_runtime()
+    logger_media.info(yt_runtime.runtime_log_message(
+        _rt, None if _rt else yt_runtime.detect_other_runtimes()))
 except Exception as _e:  # never block startup on runtime detection
     logger_media.warning("yt-dlp JS runtime detection failed: %s", _e)
 
