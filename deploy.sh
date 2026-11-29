@@ -11,6 +11,7 @@ git pull origin main
 echo "==> Updating Python dependencies..."
 .venv/bin/pip install --quiet --upgrade pip
 .venv/bin/pip install --quiet -r requirements.txt
+.venv/bin/pip install --quiet --upgrade yt-dlp
 
 echo "==> Restarting service..."
 sudo systemctl restart leiturgia

@@ -1815,13 +1815,13 @@ import shutil as _shutil
 _FFMPEG = _shutil.which('ffmpeg')
 
 # When ffmpeg is available: download best video+audio streams and merge.
-# When ffmpeg is absent: fall back to pre-merged progressive streams (≤720p on YouTube).
+# When ffmpeg is absent: use progressive streams from non-YouTube sources.
 _QUALITY_MERGE = {
-    'best':  'bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
-    '1080p': 'bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]',
-    '720p':  'bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]',
-    '480p':  'bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480]',
-    '360p':  'bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360]',
+    'best':  'bestvideo[vcodec^=avc1]+bestaudio[ext=m4a]/bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best',
+    '1080p': 'bestvideo[vcodec^=avc1][height<=1080]+bestaudio[ext=m4a]/bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/best[height<=1080][ext=mp4]/best[height<=1080]',
+    '720p':  'bestvideo[vcodec^=avc1][height<=720]+bestaudio[ext=m4a]/bestvideo[height<=720][ext=mp4]+bestaudio[ext=m4a]/best[height<=720][ext=mp4]/best[height<=720]',
+    '480p':  'bestvideo[vcodec^=avc1][height<=480]+bestaudio[ext=m4a]/bestvideo[height<=480][ext=mp4]+bestaudio[ext=m4a]/best[height<=480]',
+    '360p':  'bestvideo[vcodec^=avc1][height<=360]+bestaudio[ext=m4a]/bestvideo[height<=360][ext=mp4]+bestaudio[ext=m4a]/best[height<=360]',
     'audio': 'bestaudio[ext=m4a]/bestaudio',
 }
 _QUALITY_NOFFMPEG = {
@@ -1898,6 +1898,13 @@ def _yt_budget_error(item_id, sid):
 
 
 def _yt_download_task(url, quality, item_id, sid):
+    if not _FFMPEG and quality != 'audio' and _YT_ID_RE.search(url):
+        socketio.emit('yt:error', {
+            'item_id': item_id,
+            'message': 'ffmpeg is required to download from YouTube — ask your administrator to install it',
+        }, room=sid)
+        return
+
     import yt_dlp
 
     # Drive-disconnected degradation (TDD §5.6): refuse ingest with an

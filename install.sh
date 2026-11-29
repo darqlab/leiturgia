@@ -27,6 +27,7 @@ source "$VENV_DIR/bin/activate"
 echo "==> Installing/updating Python dependencies..."
 pip install --upgrade pip -q
 pip install -r requirements.txt
+pip install --quiet --upgrade yt-dlp
 
 # ── Data directories ─────────────────────────────────────────────────────────
 echo "==> Ensuring data directories exist..."
