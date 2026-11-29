@@ -30,6 +30,7 @@ import songlib
 from projection import ProjectionStateManager
 from media_manager import list_media
 import media_manager
+import yt_retry
 from timer import TimerManager
 from roles import RoleManager
 from order_of_service import OrderOfServiceManager
@@ -1969,30 +1970,38 @@ def _yt_download_task(url, quality, item_id, sid):
     if remaining_before > 0:
         ydl_opts['max_filesize'] = remaining_before
 
-    try:
+    def _attempt():
+        # Fresh YoutubeDL + fresh extraction each call: stream URLs are signed/expiring.
         with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-            info     = ydl.extract_info(url, download=True)
-            raw_name = os.path.basename(ydl.prepare_filename(info))
-            # If ffmpeg merged to mp4, the extension will be .mp4 regardless of raw_name
-            if _FFMPEG:
-                final = os.path.splitext(raw_name)[0] + '.mp4'
-            else:
-                # Find the actual downloaded file (extension may vary)
-                base  = os.path.splitext(raw_name)[0]
-                found = next(
-                    (f for f in os.listdir(videos_dir) if f.startswith(base)),
-                    raw_name
-                )
-                final = found
-            sanitized = _sanitize_filename(final)
-            if sanitized != final:
-                os.rename(
-                    os.path.join(videos_dir, final),
-                    os.path.join(videos_dir, sanitized),
-                )
-                final = sanitized
-            final_path = os.path.join(videos_dir, final)
-            final_url = f'/media/videos/{_url_quote(final, safe="")}'
+            info = ydl.extract_info(url, download=True)
+            return os.path.basename(ydl.prepare_filename(info))
+
+    try:
+        raw_name = yt_retry.run_with_one_403_retry(
+            _attempt,
+            on_retry=lambda e: logger_media.warning(
+                "yt download got HTTP 403, retrying once with fresh extraction: %s", e),
+        )
+        # If ffmpeg merged to mp4, the extension will be .mp4 regardless of raw_name
+        if _FFMPEG:
+            final = os.path.splitext(raw_name)[0] + '.mp4'
+        else:
+            # Find the actual downloaded file (extension may vary)
+            base  = os.path.splitext(raw_name)[0]
+            found = next(
+                (f for f in os.listdir(videos_dir) if f.startswith(base)),
+                raw_name
+            )
+            final = found
+        sanitized = _sanitize_filename(final)
+        if sanitized != final:
+            os.rename(
+                os.path.join(videos_dir, final),
+                os.path.join(videos_dir, sanitized),
+            )
+            final = sanitized
+        final_path = os.path.join(videos_dir, final)
+        final_url = f'/media/videos/{_url_quote(final, safe="")}'
 
         # Post-download backstop: recheck usage now that the file is on disk.
         if os.path.exists(final_path):
