@@ -38,6 +38,29 @@ class PreparationWorker:
             raise job["error"]
         return job.get("result")
 
+    async def async_call(self, method, *args, timeout=10, **kwargs):
+        import asyncio
+        loop = asyncio.get_running_loop()
+        future = loop.create_future()
+        def resolve(job):
+            if not future.done():
+                if 'error' in job:
+                    future.set_exception(job['error'])
+                else:
+                    future.set_result(job.get('result'))
+        job = {'done': self.threading.Event(), 'method': method, 'args': args, 'kwargs': kwargs,
+               'deadline': self.time.monotonic() + timeout,
+               'callback': lambda job: loop.call_soon_threadsafe(resolve, job)}
+        try:
+            self.commands.put_nowait(job)
+        except self.queue.Full:
+            raise PreparationError(503, 'host_busy', 'Preparation command queue is full.') from None
+        try:
+            return await asyncio.wait_for(future, timeout=timeout)
+        except asyncio.TimeoutError:
+            mutation = method in ('save_document', 'set_lock', 'execute_lan') or (method == 'execute' and args and args[0] in WRITE_ACTIONS)
+            raise PreparationError(504, 'outcome_unknown' if mutation else 'host_timeout', 'Preparation command deadline elapsed.') from None
+
     def _run(self):
         while True:
             job = self.commands.get()
@@ -73,6 +96,12 @@ class PreparationWorker:
                 job["error"] = error
             finally:
                 job["done"].set()
+                callback = job.get("callback")
+                if callback:
+                    try:
+                        callback(job)
+                    except RuntimeError:
+                        pass  # Disconnected/closed event loop; committed receipt remains authoritative.
 
     def _publish(self, event):
         try:

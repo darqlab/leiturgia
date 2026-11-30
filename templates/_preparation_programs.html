@@ -1,0 +1,293 @@
+  {% for sp in program.service_programs %}
+  {% set sp_idx = namespace(n=0) %}
+  <div class="service-program" data-program-id="{{ sp.id }}" data-program-name="{{ sp.name }}" data-program-time="{{ sp.get('time', '') }}">
+    {% if preparation_state %}
+    <div class="preparation-lock-row" style="padding:10px;">
+      <span>Program may be updated by remote preparers while unlocked.</span>
+      <button type="button" class="btn btn-outline preparation-lock" onclick="toggleRemoteLock(this)">
+        {{ 'Allow remote preparation' if preparation_state.program_meta[sp.id].locked else 'Lock remote preparation' }}
+      </button>
+    </div>
+    {% endif %}
+
+      <div class="program-items">
+        <div class="empty-state"{% if sp["items"] %} style="display:none"{% endif %}>No items yet. Add a Participant, Song, or Content item using the buttons below.</div>
+        {% for item in sp["items"] %}
+        {% set _type = item.get("type", "participant") %}
+        {% set _is_song = _type == "song" %}
+        {% set _is_content = _type == "content" %}
+        {% set _is_video = _type == "video" %}
+        {% set _is_image = _type == "image" %}
+        <div class="program-item{{ '' if item.get('enabled', True) else ' disabled' }}" data-index="{{ loop.index0 }}" data-item-type="{{ _type }}" data-item-id="{{ item.get('item_id', '') }}" id="{{ sp.id }}-item-{{ sp_idx.n }}">
+        {% set sp_idx.n = sp_idx.n + 1 %}
+          <div class="item-header" onclick="selectItem(this)">
+            <div class="drag-handle" draggable="true" onclick="event.stopPropagation()" title="Drag to reorder">⠿</div>
+            <div style="flex:1">
+              <div class="item-title-text">{{ item.get('part', '') if _is_song else item.title }}</div>
+              {% if _is_song %}
+                {% if item.get('hymn_number') %}<div class="item-detail-text">#{{ item.hymn_number }}{% if item.get('title') %} — {{ item.title }}{% endif %}</div>{% endif %}
+              {% elif _is_content %}
+                <div class="item-detail-text">{{ item.get('content','')[:60] }}</div>
+              {% elif _is_video %}
+                <div class="item-detail-text">Video{% if item.get('url') %} — {{ item['url'].split('/')[-1] }}{% endif %}</div>
+              {% elif _is_image %}
+                <div class="item-detail-text">Image{% if item.get('url') %} — {{ item['url'].split('/')[-1] }}{% endif %}</div>
+              {% else %}
+                {% if item.get('participant') %}<div class="item-detail-text">{{ item.participant }}</div>{% endif %}
+              {% endif %}
+            </div>
+            <span class="item-type-badge {{ 'badge-song' if _is_song else ('badge-content' if _is_content else ('badge-video' if _is_video else ('badge-image' if _is_image else 'badge-participant'))) }}">{{ 'Song' if _is_song else ('Content' if _is_content else ('Video' if _is_video else ('Image' if _is_image else 'Participant'))) }}</span>
+            <button class="duplicate-hint" onclick="event.stopPropagation();duplicateItem(this.closest('.program-item'))" title="Duplicate item">⧉</button>
+            <label class="item-enabled-toggle" onclick="event.stopPropagation()" title="Enable/disable this item">
+              <input type="checkbox" class="item-enabled" {{ 'checked' if item.get('enabled', True) else '' }}>
+            </label>
+            <button class="btn-live" onclick="event.stopPropagation();sendLive(this.closest('.program-item'))" title="Send to projection">▶ Live</button>
+            <div class="item-chevron">▼</div>
+            <button class="item-delete" onclick="event.stopPropagation();deleteItem(this)" title="Remove item">✕</button>
+            <div class="item-number">{{ loop.index }}</div>
+          </div>
+          <div class="item-body">
+            {% if _is_video %}
+            <div class="form-row single">
+              <div class="field">
+                <label>Title</label>
+                <input type="text" class="item-title" value="{{ item.title }}" placeholder="e.g. Welcome Slide">
+              </div>
+            </div>
+            <input type="text" class="media-search-input" style="margin-top:8px" placeholder="Search files…"
+                   oninput="filterMediaList(this.closest('.program-item'))">
+            <div class="field media-list-wrap" style="margin-top:8px">
+              <div class="media-list-header">
+                <label class="media-select-all-label">
+                  <input type="checkbox" class="media-select-all"
+                         onchange="toggleSelectAllMedia(this.closest('.program-item'), this.checked)">
+                  Video Files
+                </label>
+                <div class="media-usage-meter">
+                  <span class="media-usage-text"></span>
+                  <div class="media-usage-bar"><div class="media-usage-fill"></div></div>
+                  <a href="/settings" class="media-settings-link">Storage settings…</a>
+                </div>
+                <div class="media-list-header-actions">
+                  <div class="media-bulk-toolbar">
+                    <span class="media-bulk-info"></span>
+                    <button class="btn btn-ghost media-bulk-delete-btn" style="font-size:10px;padding:2px 8px"
+                            onclick="bulkDeleteVideos(this.closest('.program-item'))">Delete</button>
+                    <button class="btn btn-ghost media-bulk-export-btn" style="font-size:10px;padding:2px 8px"
+                            onclick="openExportModal(this.closest('.program-item'))">Export…</button>
+                  </div>
+                  <button class="btn btn-ghost" style="font-size:10px;padding:2px 8px"
+                          onclick="loadMediaListFor(this.closest('.program-item'), 'video')">↺ Refresh</button>
+                </div>
+              </div>
+              <div class="media-warn-banner">
+                <span class="media-warn-text"></span>
+                <button class="media-warn-export-btn"
+                        onclick="openExportModal(this.closest('.program-item'))">Export to USB…</button>
+                <a href="/settings" class="media-settings-link">Storage settings…</a>
+              </div>
+              <div class="media-file-list"></div>
+            </div>
+            <div class="field" style="margin-top:8px">
+              <label>Upload new file</label>
+              <input type="file" class="media-upload-input" accept="image/*,video/*"
+                     onchange="uploadMediaFor(this.closest('.program-item'), this.files[0])"
+                     style="color:var(--white);font-size:12px;">
+            </div>
+            <div class="field" style="margin-top:8px">
+              <label>Or paste URL</label>
+              <input type="text" class="item-media-url" value="{{ item.get('url','') }}"
+                     placeholder="https://… or /media/images/file.jpg"
+                     onfocus="this.select()"
+                     oninput="onMediaUrlInput(this.closest('.program-item'))">
+              <div class="yt-download-controls">
+                <select class="yt-quality-select">
+                  <option value="best">Best quality</option>
+                  <option value="1080p">1080p</option>
+                  <option value="720p">720p</option>
+                  <option value="480p">480p</option>
+                  <option value="360p">360p</option>
+                  <option value="audio">Audio only</option>
+                </select>
+                <button class="yt-download-btn" onclick="startYTDownload(this.closest('.program-item'))">↓ Download</button>
+              </div>
+              <div class="yt-progress-wrap">
+                <div class="yt-progress-bar"><div class="yt-progress-fill"></div></div>
+                <div class="yt-progress-info">Starting…</div>
+              </div>
+              <div class="platform-url-warning">
+                <span class="platform-warn-icon">⚠</span>
+                <span class="platform-warn-text">Streaming from platform URL</span>
+                <button class="btn-use-downloaded"
+                        onclick="_useDownloadedVersion(this.closest('.program-item'))">Use downloaded ↓</button>
+              </div>
+            </div>
+            <div class="media-selected-info" style="margin-top:6px;font-size:11px;color:var(--gold)">
+              {% if item.get('url') %}{{ item.get('media_type','').capitalize() }}: {{ item['url'].split('/')[-1] }}{% endif %}
+            </div>
+            <input type="hidden" class="item-media-type" value="{{ item.get('media_type','') }}">
+            <div class="media-video-options" style="margin-top:10px;{% if item.get('media_type') != 'video' %}display:none{% endif %}">
+              <label style="margin-bottom:6px">Playback options</label>
+              <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:4px">
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--white)">
+                  <input type="checkbox" class="media-opt-autoplay" {% if item.get('autoplay', True) %}checked{% endif %}> Autoplay
+                </label>
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--white)">
+                  <input type="checkbox" class="media-opt-loop" {% if item.get('loop', False) %}checked{% endif %}> Loop
+                </label>
+                <label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--white)">
+                  <input type="checkbox" class="media-opt-mute" {% if item.get('mute', False) %}checked{% endif %}> Mute
+                </label>
+              </div>
+            </div>
+            <input type="hidden" class="lyrics-key" value="">
+            {% elif _is_image %}
+            <div class="form-row single">
+              <div class="field">
+                <label>Title</label>
+                <input type="text" class="item-title" value="{{ item.title }}" placeholder="e.g. Background Image">
+              </div>
+            </div>
+            <input type="text" class="media-search-input" style="margin-top:8px" placeholder="Search files…"
+                   oninput="filterMediaList(this.closest('.program-item'))">
+            <div class="field" style="margin-top:8px">
+              <div class="media-list-header">
+                <label>Image Files</label>
+                <button class="btn btn-ghost" style="font-size:10px;padding:2px 8px"
+                        onclick="loadMediaListFor(this.closest('.program-item'), 'image')">↺ Refresh</button>
+              </div>
+              <div class="media-file-list"></div>
+            </div>
+            <div class="field" style="margin-top:8px">
+              <label>Upload new image</label>
+              <input type="file" class="media-upload-input" accept="image/*"
+                     onchange="uploadMediaFor(this.closest('.program-item'), this.files[0])"
+                     style="color:var(--white);font-size:12px;">
+            </div>
+            <div class="field" style="margin-top:8px">
+              <label>Or paste URL</label>
+              <input type="text" class="item-media-url" value="{{ item.get('url','') }}"
+                     placeholder="https://… or /media/images/file.jpg"
+                     onfocus="this.select()"
+                     oninput="onMediaUrlInput(this.closest('.program-item'))">
+            </div>
+            <div class="media-selected-info" style="margin-top:6px;font-size:11px;color:var(--gold)">
+              {% if item.get('url') %}Image: {{ item['url'].split('/')[-1] }}{% endif %}
+            </div>
+            <input type="hidden" class="lyrics-key" value="">
+            {% elif _is_song %}
+            <div class="field" style="margin-bottom:8px">
+              <label>Part</label>
+              <input type="text" class="item-part" value="{{ item.get('part', '') }}" placeholder="e.g. Opening Song">
+            </div>
+            <input type="hidden" class="item-title" value="{{ item.title }}">
+            <input type="hidden" class="item-hymn"  value="{{ item.get('hymn_number', '') }}">
+            {% else %}
+            <div class="participant">
+              <div class="role-label">Title</div>
+              <input type="text" class="item-title" value="{{ item.title }}">
+            </div>
+            {% if not _is_video and not _is_image %}
+            <div class="participant" style="margin-top:8px">
+              <div class="role-label">Part</div>
+              {% if _is_content %}
+              {% set _pfs = item.get('part_font_size', 'md') %}
+              <div style="display:flex;gap:6px;align-items:center">
+                <input type="text" class="item-part" value="{{ item.get('part', '') }}" style="flex:1;min-width:0">
+                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'sm' }}" data-part-size="sm">S</button>
+                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'md' }}" data-part-size="md">M</button>
+                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'lg' }}" data-part-size="lg">L</button>
+                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'xl' }}" data-part-size="xl">XL</button>
+                <input type="hidden" class="item-part-font-size" value="{{ _pfs }}">
+              </div>
+              {% else %}
+              <input type="text" class="item-part" value="{{ item.get('part', '') }}">
+              {% endif %}
+            </div>
+            {% endif %}
+            {% endif %}
+            {% if _is_content %}
+            <div class="field" style="margin-top:8px">
+              <label>Content</label>
+              {% set _fs = item.get('font_size', 'md') %}
+              {% set _ta = item.get('text_align', 'center') %}
+              <div class="content-toolbar">
+                <div class="content-toolbar-group">
+                  <span class="content-toolbar-label">Size</span>
+                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'sm' }}" data-size="sm">S</button>
+                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'md' }}" data-size="md">M</button>
+                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'lg' }}" data-size="lg">L</button>
+                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'xl' }}" data-size="xl">XL</button>
+                </div>
+                <div class="content-toolbar-divider"></div>
+                <div class="content-toolbar-group">
+                  <span class="content-toolbar-label">Align</span>
+                  <button type="button" class="ctb-btn align-btn {{ 'active' if _ta == 'left' }}"   data-align="left">Left</button>
+                  <button type="button" class="ctb-btn align-btn {{ 'active' if _ta == 'center' }}" data-align="center">Ctr</button>
+                  <button type="button" class="ctb-btn align-btn {{ 'active' if _ta == 'right' }}"  data-align="right">Right</button>
+                </div>
+              </div>
+              <input type="hidden" class="item-font-size"  value="{{ _fs }}">
+              <input type="hidden" class="item-text-align" value="{{ _ta }}">
+              <textarea class="item-content" rows="3" placeholder="Free-form text displayed on the slide…" style="width:100%; resize:vertical; min-height:220px;background:var(--card); color:var(--white); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:inherit; font-size:13px;">{{ item.get('content', '') }}</textarea>
+            </div>
+            {% elif not _is_song and not _is_video and not _is_image %}
+            <div class="participants">
+              <div class="participant">
+                <div class="role-label">Participant</div>
+                <input type="text" class="item-participant" value="{{ item.get('participant', '') }}" placeholder="Name">
+              </div>
+            </div>
+            {% endif %}
+            {% if _is_song %}
+            <div class="rule" style="margin:10px 0 8px;"></div>
+            <div class="lyrics-section">
+              <div class="lyrics-search-row">
+                <select class="item-hymn-lang hymn-lang-select" data-lang="{{ item.get('hymn_lang', 'en') }}"></select>
+                <input type="text" class="lyrics-query"
+                       placeholder="Hymn # or song title…"
+                       value="{{ ('#' ~ item.hymn_number|string ~ ' — ' ~ item.title) if (item.get('hymn_number') and item.get('title') and 'lyrics_key' in item) else (item.get('title', '') if item.get('lyrics_key', '').startswith('lib:') else (item.get('hymn_number', '') or item.get('lyrics_key', ''))) }}"
+                       oninput="hymnalSuggest(this)" onblur="closeSuggest(this)" onkeydown="hymnalSuggestKeydown(event, this)">
+                <div class="hymnal-suggest"></div>
+                <button class="btn btn-outline" onclick="searchLyrics(this)" style="height:38px; white-space:nowrap">Search Lyrics</button>
+                <button class="btn btn-ghost"   onclick="clearLyrics(this)"  style="height:38px; font-size:12px">Clear</button>
+                <span class="lyrics-status-text {% if 'lyrics_key' in item %}ok{% endif %}"
+                  {% if 'lyrics_key' in item %}
+                    onclick="openLyricsModal('{{ item['lyrics_key'] }}', '{{ item.get('hymn_number','') }}')"
+                  {% endif %}>
+                  {% if "lyrics_key" in item %}{% if item["lyrics_key"].startswith('lib:') %}✓ Library — {{ item["lyrics_key"].split(':')[1] if item["lyrics_key"].split(':')|length > 1 else item["lyrics_key"] }}{% else %}✓ Lyrics saved ({{ item["lyrics_key"] }}){% endif %}{% endif %}
+                </span>
+              </div>
+              <input type="hidden" class="lyrics-key" value="{{ item['lyrics_key'] if 'lyrics_key' in item else '' }}">
+            </div>
+            <div class="lyrics-display"></div>
+            {% else %}
+            <input type="hidden" class="lyrics-key" value="">
+            {% endif %}
+            {% set _allotted_defaults = {'song': 4, 'prayer': 3, 'content': 5, 'participant': 5, 'media': 5} %}
+            <div class="timed-row">
+              <label class="timed-label">
+                <input type="checkbox" class="item-timed" {{ 'checked' if item.get('timed', True) else '' }}>
+                Timed
+              </label>
+              <input type="number" class="item-allotted" min="1" max="240"
+                value="{{ item.get('allotted_minutes') or _allotted_defaults.get(item.get('type', 'participant'), 5) }}"
+                title="Allotted minutes"
+                {{ '' if item.get('timed', True) else 'disabled' }}>
+              <span class="timed-unit">min</span>
+            </div>
+          </div>
+        </div>
+        {% endfor %}
+      </div>
+      <div class="items-add-bar">
+        <button onclick="addProgramItem('{{ sp.id }}', 'participant')">+ Participant</button>
+        <button onclick="addProgramItem('{{ sp.id }}', 'song')">+ Song</button>
+        <button onclick="addProgramItem('{{ sp.id }}', 'content')">+ Content</button>
+        <button onclick="addProgramItem('{{ sp.id }}', 'video')">+ Video</button>
+        <button onclick="addProgramItem('{{ sp.id }}', 'image')">+ Image</button>
+      </div>
+  </div>
+  {% endfor %}
+
+

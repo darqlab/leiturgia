@@ -29,6 +29,7 @@ def test_real_flask_eventlet_routes_in_isolated_runtime(tmp_path):
             if self.inside: self.blocks[-1] += data
     scripts = Scripts()
     scripts.feed((tmp_path / 'operator.html').read_text())
+    scripts.feed((tmp_path / 'settings.html').read_text())
     assert scripts.blocks
     for index, block in enumerate(scripts.blocks):
         javascript = tmp_path / f'operator-{index}.js'

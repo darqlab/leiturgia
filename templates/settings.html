@@ -190,18 +190,19 @@
 
   <!-- ── Cloud Link ─────────────────────────────────────────────── -->
   <div class="card">
-    <div class="card-header">Cloud Link</div>
+    <div class="card-header">{{ 'Cloud preparation connection' if preparation_mode else 'Cloud Link' }}</div>
     <div class="card-body">
 
+      {% if preparation_mode %}<p>Cloud preparers read and save this local store while this host is online. Projection, playback and timer control stay on this LAN. After connecting, select this verified host in cloud Settings.</p>{% endif %}
       <div class="field">
         <label for="cloud-url">Cloud URL</label>
-        <input type="text" id="cloud-url" placeholder="ssdgob.leiturgia.cc"
+        <input type="text" id="cloud-url" placeholder="https://your-church.leiturgia.cc"
                autocomplete="off" spellcheck="false">
       </div>
 
       <div class="field">
         <label for="cloud-token">Token</label>
-        <input type="text" id="cloud-token" placeholder="ltrg_..."
+        <input type="password" id="cloud-token" placeholder="ltrg_..."
                autocomplete="off" spellcheck="false">
       </div>
 
@@ -352,6 +353,7 @@
 
 <script src="/static/socket.io.js?v=2"></script>
 <script>
+  const preparationMode = {{ preparation_mode|tojson }};
   const $url   = document.getElementById('cloud-url');
   const $token = document.getElementById('cloud-token');
   const $dot   = document.getElementById('status-dot');
@@ -401,7 +403,8 @@
   }
 
   async function connectCloud() {
-    const url   = $url.value.trim().replace(/^https?:\/\//i, '').replace(/\/$/, '');
+    const rawUrl = $url.value.trim().replace(/\/$/, '');
+    const url = preparationMode ? (/^https?:\/\//i.test(rawUrl) ? rawUrl : 'https://' + rawUrl) : rawUrl.replace(/^https?:\/\//i, '');
     const token = $token.value.trim();
     if (!url || !token) {
       showMsg('cloud-msg', 'Both Cloud URL and Token are required.', false);
@@ -410,17 +413,18 @@
     $connectBtn.disabled = true;
     $connectBtn.textContent = 'Connecting…';
     try {
-      const r = await fetch('/api/cloud/link', {
+      const r = await fetch(preparationMode ? '/api/cloud/preparation-link' : '/api/cloud/link', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ cloud_url: url, cloud_token: token }),
       });
       const d = await r.json();
-      if (d.status === 'linked') {
+      if (r.ok && (d.status === 'linked' || (preparationMode && d.status === 'ok'))) {
         showMsg('cloud-msg', `Linked to ${d.church_name || 'cloud'} successfully.`, true);
-        runSyncCheck();
+        if (preparationMode) { $token.value = ''; showMsg('cloud-msg', 'Preparation connection paired. Select this verified host in cloud Settings. No programs were copied.', true); }
+        else runSyncCheck();
       } else {
-        showMsg('cloud-msg', d.message || 'Failed to connect.', false);
+        showMsg('cloud-msg', d.error?.message || d.message || 'Failed to connect.', false);
       }
     } catch (_) {
       showMsg('cloud-msg', 'Network error — could not reach the server.', false);
@@ -431,7 +435,7 @@
   }
 
   async function unlinkCloud() {
-    if (!confirm('Unlink this Pi from the cloud?')) return;
+    if (!confirm(preparationMode ? 'Disconnect cloud preparation? Local programs and LAN control remain available.' : 'Unlink this Pi from the cloud?')) return;
     try {
       const r = await fetch('/api/cloud/unlink', { method: 'POST' });
       const d = await r.json();

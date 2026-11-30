@@ -9,6 +9,10 @@ import uuid
 SOURCE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SOURCE))
 os.environ['EVENTLET_NO_GREENDNS'] = 'yes'
+os.environ['PYTHON_DOTENV_DISABLED'] = '1'
+# Exercise production URL policy even when the parent acceptance runner permits test HTTP.
+os.environ['PREPARATION_TEST_MODE'] = '0'
+os.environ['DEPLOYMENT_ENV'] = 'production'
 runtime = Path(sys.argv[1])
 os.chdir(runtime)
 (runtime / 'data').mkdir()
@@ -85,5 +89,44 @@ with open('data/preparation.lock', 'a') as lock:
 assert held.stdout.readline().strip() == 'locked'
 assert client.get('/api/program').status_code == 200
 held.wait(timeout=5)
+# Pairing pins a validated public key only through the authenticated LAN route.
+# No real request is sent and no cloud thread starts in this smoke process.
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+public = Ed25519PrivateKey.generate().public_key().public_bytes(
+    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo).decode()
+cloud = {'church_id': str(uuid.uuid4()), 'device_id': str(uuid.uuid4()),
+         'preparation_public_key': public, 'preparation_key_id': 'synthetic-pinned-v1'}
+restarts = []
+local.cloud_agent.restart = lambda: restarts.append(True)
+class PairResponse:
+    status_code = 200
+    def json(self): return dict(cloud)
+def register(url, **kwargs):
+    assert url == 'https://cloud.example/api/v1/devices/register'
+    assert kwargs['json'] == {'preparation': True} and kwargs['allow_redirects'] is False
+    return PairResponse()
+local.requests.post = register
+pair = {'cloud_url': 'https://cloud.example', 'cloud_token': 'ltrg_' + 'a'*64}
+assert client.post('/api/cloud/preparation-link', json=pair).status_code == 403
+bad = {**pair, 'cloud_url': 'http://cloud.example'}
+assert client.post('/api/cloud/preparation-link', json=bad, headers={'Origin':'http://localhost'}).status_code == 422
+linked = client.post('/api/cloud/preparation-link', json=pair, headers={'Origin':'http://localhost'})
+assert linked.status_code == 200, linked.json
+pinned = json.loads((runtime / 'config.json').read_text())
+assert pinned['cloud_preparation_public_key'] == public and pinned['cloud_mode'] == 'preparation_v1'
+assert 'PRIVATE KEY' not in linked.text and len(restarts) == 1
+cloud['preparation_public_key'] = 'invalid-replacement'
+assert client.post('/api/cloud/preparation-link', json=pair, headers={'Origin':'http://localhost'}).status_code == 503
+assert json.loads((runtime / 'config.json').read_text()) == pinned
+assert client.post('/api/cloud/unlink', json={}).status_code == 403
+assert client.post('/api/cloud/unlink', json={}, headers={'Origin':'http://localhost'}).status_code == 200
+assert not json.loads((runtime / 'config.json').read_text())['cloud_enabled']
+assert client.get('/api/program').status_code == 200 and len(restarts) == 2
+settings = client.get('/settings')
+assert settings.status_code == 200 and 'preparationMode = true' in settings.text
+assert '/api/cloud/preparation-link' in settings.text
+assert client.get('/api/cloud/status').json['cloud_token'] == ''
+(runtime / 'settings.html').write_text(settings.text)
 local._preparation_worker.close()
 print('HTTP/eventlet smoke: all assertions passed')

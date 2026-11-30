@@ -7,7 +7,7 @@ from copy import deepcopy
 from datetime import timedelta
 
 from preparation_schema import catalog, merge_program, new_uuid, object_fields, invalid
-from preparation_store import PreparationError, PreparationStore, parse_utc, require_int, utc_string, valid_id
+from preparation_store import PreparationError, PreparationStore, parse_utc, require_int, utc_string, valid_id, require_uuid
 
 READ_ACTIONS = {"program.list", "program.get", "revision.get", "catalog.list", "request.get",
                 "trash.list", "history.list"}
@@ -101,6 +101,8 @@ class PreparationService:
             return catalog(document, **payload)
         if action == "request.get":
             object_fields(payload, {"request_id", "created_at"}, {"request_id", "created_at"})
+            if not require_uuid(payload['request_id']):
+                invalid('Invalid request ID.')
             age = self.store.clock() - parse_utc(payload["created_at"])
             if age > timedelta(days=7):
                 return {"state": "expired"}

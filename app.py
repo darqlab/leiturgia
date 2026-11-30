@@ -73,6 +73,8 @@ HISTORY_MAX  = 6
 LYRICS_DIR   = "data/lyrics"
 
 _preparation_worker = PreparationWorker(DATA_FILE)
+cloud_agent.set_preparation_worker(_preparation_worker)
+cloud_agent._test_transport()  # Refuse accidental test-mode transport outside test deployments.
 
 
 def _preparation_active():
@@ -465,6 +467,32 @@ def health():
 
     body = {"status": "ok" if healthy else "error", "version": get_version(), "checks": checks}
     return jsonify(body), 200 if healthy else 503
+
+
+@app.route("/api/preparation/view")
+@operator_required
+def preparation_view():
+    if not _preparation_active():
+        raise PreparationError(503, 'store_invalid', 'Preparation store is not initialized/enabled.')
+    document = _preparation_call('read')
+    meta = document['_preparation']
+    state = {key: meta[key] for key in ('store_id', 'document_revision', 'program_meta')}
+    return _preparation_response({**state, 'document': {k:v for k,v in document.items() if k != '_preparation'},
+        'programs_html': render_template('_preparation_programs.html', program=document, preparation_state=state),
+        'navigation_html': render_template('_preparation_nav.html', program=document)}, meta)
+
+
+@app.route("/api/preparation/requests/<request_id>")
+@operator_required
+def preparation_request_result(request_id):
+    if not _preparation_active():
+        raise PreparationError(503, 'store_invalid', 'Preparation store is not initialized/enabled.')
+    _, result, _ = _preparation_call('execute', 'request.get',
+        {'request_id': request_id, 'created_at': request.args.get('created_at')},
+        actor={'source':'local','id':'lan-operator'}, store_id=request.headers.get('X-Preparation-Store'))
+    response = jsonify(result)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
 
 
 @app.route("/api/preparation/programs")
@@ -967,6 +995,8 @@ def api_themes():
 # ── SocketIO event handlers ──────────────────────────────────────────────────
 @socketio.on('connect')
 def on_connect():
+    if session.get('operator'):
+        join_room('preparation-operators')
     logger_socket.debug("connect: sid=%s", request.sid)
 
 
@@ -1577,7 +1607,7 @@ def api_settings_pin():
 @operator_required
 def settings():
     cfg = cloud_agent._load_config()
-    return render_template('settings.html', enable_self_update=cfg.get('enable_self_update', False))
+    return render_template('settings.html', enable_self_update=cfg.get('enable_self_update', False), preparation_mode=_preparation_active())
 
 
 @app.route('/api/cloud/status')
@@ -1587,15 +1617,18 @@ def api_cloud_status():
         cfg = json.load(f)
     return jsonify({
         'status':      cloud_agent.status,
+        'mode':        cfg.get('cloud_mode', 'legacy_sync'),
         'linked':      cloud_agent.linked,
         'cloud_url':   cfg.get('cloud_url', ''),
-        'cloud_token': cfg.get('cloud_token', ''),
+        'cloud_token': '' if _preparation_active() else cfg.get('cloud_token', ''),
     })
 
 
 @app.route('/api/cloud/link', methods=['POST'])
 @operator_required
 def api_cloud_link():
+    if _preparation_active():
+        raise PreparationError(410, 'legacy_sync_disabled', 'Use the explicit preparation pairing flow.')
     data = request.get_json() or {}
     cloud_url   = (data.get('cloud_url') or '').strip().rstrip('/')
     cloud_token = (data.get('cloud_token') or '').strip()
@@ -1631,21 +1664,71 @@ def api_cloud_link():
     return jsonify({'status': 'error', 'message': msg}), 400
 
 
+@app.route('/api/cloud/preparation-link', methods=['POST'])
+@operator_required
+def api_cloud_preparation_link():
+    from urllib.parse import urlsplit
+    from preparation_protocol import Pairing
+    if request.headers.get('Origin') != request.host_url.rstrip('/'):
+        raise PreparationError(403, 'permission_denied', 'Same-origin LAN pairing is required.')
+    data = _preparation_json()
+    if not isinstance(data, dict) or set(data) != {'cloud_url', 'cloud_token'}:
+        raise PreparationError(422, 'invalid_preparation', 'Cloud URL and device token are required.')
+    issuer, token = data['cloud_url'], data['cloud_token']
+    if not isinstance(issuer, str) or not isinstance(token, str) or not re.fullmatch(r'ltrg_[0-9a-f]{64}', token):
+        raise PreparationError(422, 'invalid_preparation', 'Invalid cloud pairing details.')
+    issuer = issuer.rstrip('/')
+    parsed = urlsplit(issuer)
+    if ((parsed.scheme != 'https' and not (cloud_agent._test_transport() and parsed.scheme == 'http'))
+            or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path):
+        raise PreparationError(422, 'invalid_preparation', 'Use the approved HTTPS cloud base URL.')
+    # Initialization/migration is explicit and must precede linking; no TOFU on reconnect.
+    document = _preparation_call('read')
+    try:
+        response = requests.post(issuer + '/api/v1/devices/register', json={'preparation': True},
+                                 headers={'Authorization': 'Bearer ' + token}, timeout=10, allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError('Cloud pairing rejected')
+        paired = response.json()
+        pairing = Pairing(issuer=issuer, church_id=paired['church_id'], device_id=paired['device_id'],
+                          public_key=paired['preparation_public_key'], key_id=paired['preparation_key_id'])
+        pairing.validate(test_mode=cloud_agent._test_transport())
+    except Exception:
+        raise PreparationError(503, 'protocol_mismatch', 'Cloud preparation pairing failed; existing trust was retained.') from None
+    with open('config.json') as stream:
+        cfg = json.load(stream)
+    cfg.update(cloud_enabled=True, cloud_mode='preparation_v1', preparation_store_enabled=True,
+               cloud_url=issuer, cloud_token=token, cloud_church_id=pairing.church_id, cloud_device_id=pairing.device_id,
+               cloud_preparation_public_key=pairing.public_key, cloud_preparation_key_id=pairing.key_id,
+               preparation_store_id=document['_preparation']['store_id'])
+    atomic_write_json('config.json', cfg, durable=True)
+    _config.update(cfg)
+    cloud_agent.restart()
+    return jsonify({'status': 'ok', 'church_id': pairing.church_id, 'device_id': pairing.device_id,
+                    'store_id': document['_preparation']['store_id'], 'key_id': pairing.key_id})
+
+
 @app.route('/api/cloud/unlink', methods=['POST'])
 @operator_required
 def api_cloud_unlink():
+    if _preparation_active() and request.headers.get('Origin') != request.host_url.rstrip('/'):
+        raise PreparationError(403, 'permission_denied', 'Same-origin LAN unlink is required.')
     with open('config.json') as f:
         cfg = json.load(f)
     cfg['cloud_enabled'] = False
     cfg['cloud_token']   = ''
     cfg['cloud_url']     = ''
-    atomic_write_json('config.json', cfg)
+    atomic_write_json('config.json', cfg, durable=True)
+    _config.update(cfg)
+    cloud_agent.restart()
     return jsonify({'status': 'ok'})
 
 
 @app.route('/api/cloud/sync-status')
 @operator_required
 def api_cloud_sync_status():
+    if _preparation_active():
+        raise PreparationError(410, 'legacy_sync_disabled', 'Copy-sync is disabled in preparation mode.')
     try:
         with open(DATA_FILE) as f:
             local = json.load(f)
@@ -2519,7 +2602,8 @@ def _cloud_update_pump():
                 event = _preparation_worker.events.get_nowait()
             except _preparation_worker.queue.Empty:
                 break
-            socketio.emit('preparation:changed', event, namespace='/')
+            socketio.emit('preparation:changed', event, room='preparation-operators', namespace='/')
+            cloud_agent.notify_preparation_changed(event)
         if cloud_agent._pending_ui_notify:
             cloud_agent._pending_ui_notify = False
             socketio.emit('program:cloud:update', {}, namespace='/')
