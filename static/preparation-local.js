@@ -144,6 +144,7 @@ async function retryPreparationIntent() {
 
 async function reviewPreparationChanges() {
   if (!_prepMeta) return;
+  if (_prepDirty) preparationPause('Review is open. Unsaved input is retained; apply reviewed changes or load the latest version before saving.');
   try {
     if (!await reconcilePreparationIntent()) return;
     preparationLatest=await preparationSnapshot();
