@@ -6,6 +6,8 @@ import threading
 import time
 
 from jsonio import atomic_write_json
+from preparation_store import PreparationStore
+from preparation_worker import _native
 
 import websockets
 
@@ -68,6 +70,10 @@ class CloudAgent:
         """Start the agent in a real OS thread (asyncio loop inside)."""
         cfg = self._load_config()
         if not cfg.get("cloud_enabled"):
+            return
+        if cfg.get("cloud_mode", "legacy_sync") != "legacy_sync" or cfg.get("preparation_store_enabled"):
+            # New transport is wired separately; never start copy-sync on a migrated host.
+            self._status = "not_linked"
             return
         # Use the real (unpatched) Thread so asyncio runs in an actual OS thread,
         # not an eventlet green thread.
@@ -224,7 +230,8 @@ class CloudAgent:
 
     async def _apply_program(self, data, version: int = 0):
         try:
-            atomic_write_json(DATA_FILE, data)
+            store = PreparationStore(DATA_FILE, sleeper=_native("time").sleep)
+            await asyncio.get_running_loop().run_in_executor(None, store.write_legacy, data)
             self._cloud_version = version
             logger.info("sync:program applied from cloud (version %s)", version)
         except Exception as exc:

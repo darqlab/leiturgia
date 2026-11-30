@@ -1696,6 +1696,9 @@
   </div>
 </div>
 
+<div id="preparationNotice" role="status" hidden style="padding:12px;background:#fff0bd;color:#302500;">
+  <span id="preparationNoticeText"></span>
+</div>
 <div class="container" id="mainContainer">
 
 
@@ -1703,6 +1706,15 @@
   {% for sp in program.service_programs %}
   {% set sp_idx = namespace(n=0) %}
   <div class="service-program" data-program-id="{{ sp.id }}" data-program-name="{{ sp.name }}">
+    {% if preparation_state %}
+    <div class="preparation-lock-row" style="padding:10px;">
+      <span>Program may be updated by remote preparers while unlocked.</span>
+      <button type="button" class="btn btn-outline preparation-lock" onclick="toggleRemoteLock(this)">
+        {{ 'Allow remote preparation' if preparation_state.program_meta[sp.id].locked else 'Lock remote preparation' }}
+      </button>
+    </div>
+    {% endif %}
+
       <div class="program-items">
         <div class="empty-state"{% if sp["items"] %} style="display:none"{% endif %}>No items yet. Add a Participant, Song, or Content item using the buttons below.</div>
         {% for item in sp["items"] %}
@@ -2113,7 +2125,97 @@
 
 <script src="/static/socket.io.js?v=2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script type="application/json" id="preparation-state">{{ preparation_state|tojson }}</script>
 <script>
+  let _prepMeta = JSON.parse(document.getElementById('preparation-state').textContent);
+  let _prepPaused = false;
+  let _prepDirty = false;
+  let _prepWrites = Promise.resolve();
+  let _prepPending = null;
+  window.addEventListener('beforeunload', event => {
+    if (_prepMeta && (_prepDirty || _prepPending)) { event.preventDefault(); event.returnValue = ''; }
+  });
+
+  function preparationId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = [...bytes].map(n => n.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+  }
+
+  function preparationPause(message) {
+    _prepPaused = true;
+    clearTimeout(_autoSaveTimer);
+    document.getElementById('preparationNotice').hidden = false;
+    document.getElementById('preparationNoticeText').textContent = message;
+  }
+
+  function preparationMutation(url, method, body) {
+    const operation = async () => {
+      if (_prepPaused) throw new Error('Preparation is paused. Review changes before saving.');
+      const key = preparationId(), createdAt = new Date().toISOString();
+      _prepPending = {key, createdAt, body, url, method};
+      let response;
+      try {
+        response = await fetch(url, {method, headers: {
+          'Content-Type': 'application/json',
+          'X-Preparation-Store': _prepMeta.store_id,
+          'X-Preparation-Revision': String(_prepMeta.document_revision),
+          'Idempotency-Key': key, 'X-Preparation-Created-At': createdAt,
+        }, body: body == null ? undefined : JSON.stringify(body)});
+      } catch (error) {
+        preparationPause('Save outcome unknown. Unsaved input is retained. Check the saved request before retrying.');
+        throw error;
+      }
+      const data = await response.json();
+      if (!response.ok) {
+        const message = data.error?.message || 'Preparation save failed.';
+        if ([409, 428, 504, 507].includes(response.status)) preparationPause(message);
+        // 507 can follow replacement; retain request identity for reconciliation.
+        if (![504, 507].includes(response.status)) _prepPending = null;
+        throw new Error(message);
+      }
+      if (response.headers.get('X-Preparation-Store') !== _prepMeta.store_id) {
+        preparationPause('Church host changed. Reload to continue.');
+        throw new Error('Church host changed.');
+      }
+      _prepMeta.document_revision = Number(response.headers.get('X-Preparation-Revision'));
+      for (const [id, revision] of Object.entries(data.revisions || {})) {
+        if (_prepMeta.program_meta[id]) _prepMeta.program_meta[id].revision = revision;
+      }
+      _prepPending = null;
+      return data;
+    };
+    const result = _prepWrites.then(operation);
+    _prepWrites = result.catch(() => {});
+    return result;
+  }
+
+  async function toggleRemoteLock(button) {
+    if (!_prepMeta || _prepPaused) return;
+    const id = button.closest('.service-program').dataset.programId;
+    button.disabled = true;
+    try {
+      await autoSaveNow();
+      const response = await fetch('/api/preparation/programs', {cache: 'no-store'});
+      if (!response.ok) throw new Error('Cannot read current program lock.');
+      const listing = await response.json();
+      if (listing.store_id !== _prepMeta.store_id || listing.document_revision !== _prepMeta.document_revision) {
+        preparationPause('Program changed. Review the latest version before changing its lock.');
+        return;
+      }
+      const program = listing.programs.find(p => p.id === id);
+      if (!program) throw new Error('Program no longer exists.');
+      const result = await preparationMutation(`/api/preparation/programs/${encodeURIComponent(id)}/lock`, 'PUT', {
+        expected_revision: program.revision, locked: !program.locked,
+      });
+      _prepMeta.program_meta[id] = result;
+      button.textContent = result.locked ? 'Allow remote preparation' : 'Lock remote preparation';
+      toast(result.locked ? 'Remote preparation locked' : 'Remote preparation allowed', 'success');
+    } catch (error) { toast(error.message, 'error'); }
+    finally { button.disabled = false; }
+  }
   // ── Add new program item from sidebar buttons ─────────────────────────────
   function addProgramItem(programId, type) {
     const spEl    = document.querySelector(`.service-program[data-program-id="${programId}"]`);
@@ -2121,7 +2223,7 @@
     if (!itemsEl) return;
 
     const count  = itemsEl.querySelectorAll(".program-item").length;
-    const itemId = `${programId}-${String(count + 1).padStart(3, "0")}`;
+    const itemId = preparationId();
     const domId  = `${programId}-item-${count}`;
     const num    = count + 1;
 
@@ -2466,7 +2568,7 @@
     if (!itemsEl) { toast('Duplicate error: items container not found', 'error'); return; }
 
     const count  = itemsEl.querySelectorAll(".program-item").length;
-    const itemId = `${programId}-dup-${Date.now()}`;
+    const itemId = preparationId();
     const domId  = `${programId}-item-dup-${count}`;
 
     // Reuse body inner HTML from addProgramItem by cloning src's item-body
@@ -2557,9 +2659,9 @@
       const lyricsKey = el.querySelector(".lyrics-key")?.value     || "";
       const songPart  = el.querySelector(".item-part")?.value      || "";
       const item = { type: "song", title, hymn_lang };
-      if (hymn_num)  item.hymn_number = hymn_num;
-      if (lyricsKey) item.lyrics_key  = lyricsKey;
-      if (songPart)  item.part        = songPart;
+      item.hymn_number = hymn_num;
+      item.lyrics_key = lyricsKey;
+      item.part = songPart;
       return _base(item);
     } else if (type === "content") {
       const content         = el.querySelector(".item-content")?.value         || "";
@@ -2568,7 +2670,7 @@
       const part            = el.querySelector(".item-part")?.value            || "";
       const part_font_size  = el.querySelector(".item-part-font-size")?.value  || "md";
       const item = { type: "content", title, content, font_size, text_align };
-      if (part) { item.part = part; item.part_font_size = part_font_size; }
+      item.part = part; item.part_font_size = part_font_size;
       return _base(item);
     } else if (type === "video") {
       const url      = el.querySelector(".item-media-url")?.value.trim() || "";
@@ -2849,6 +2951,19 @@
 
   function autoSaveNow() {
     clearTimeout(_autoSaveTimer);
+    if (_prepMeta) {
+      if (_prepPaused) return Promise.reject(new Error('Preparation is paused. Unsaved changes retained.'));
+      _prepDirty = true;
+      const body = JSON.parse(collectProgram());
+      const saved = preparationMutation('/api/program', 'POST', body).then(data => {
+        // Do not call buildSlideStrip: current live selection/playback stay snapshots.
+        _prepDirty = collectProgram() !== JSON.stringify(body);
+        toast('Saved to local host', 'success');
+        return data;
+      });
+      saved.catch(error => toast(error.message, 'error'));
+      return saved;
+    }
     fetch("/api/program", {
       method:  "POST",
       headers: { "Content-Type": "application/json" },
@@ -2863,7 +2978,9 @@
   }
 
   function scheduleAutoSave() {
+    if (_prepMeta) _prepDirty = true;
     clearTimeout(_autoSaveTimer);
+    if (_prepPaused) return;
     _autoSaveTimer = setTimeout(autoSaveNow, 800);
   }
 
@@ -3129,6 +3246,18 @@
   // ── Delete program ──────────────────────────────────────────────────────
   async function deleteProgram(programId, programName) {
     if (!await _confirmDelete(`${programName}" and all its items`)) return;
+    if (_prepMeta) {
+      try {
+        await autoSaveNow();
+        await preparationMutation(`/api/programs/${encodeURIComponent(programId)}`, 'DELETE', null);
+        document.querySelector(`.program-nav-item[data-program-id="${CSS.escape(programId)}"]`)?.remove();
+        document.querySelector(`.service-program[data-program-id="${CSS.escape(programId)}"]`)?.remove();
+        delete _prepMeta.program_meta[programId];
+        // Prepared program removal never selects another live item/program.
+        toast('Program moved to Recently deleted', 'success');
+      } catch (error) { toast(error.message, 'error'); }
+      return;
+    }
     fetch(`/api/programs/${programId}`, { method: "DELETE" })
       .then(r => r.json())
       .then(data => {
@@ -4042,10 +4171,15 @@
 
     try {
       // Auto-save current form state first
-      await fetch("/api/program", { method: "POST", headers: {"Content-Type":"application/json"}, body: collectProgram() });
+      if (_prepMeta) await autoSaveNow();
+      else {
+        const saved = await fetch("/api/program", { method: "POST", headers: {"Content-Type":"application/json"}, body: collectProgram() });
+        if (!saved.ok) throw new Error('Save failed. Program was not added.');
+      }
 
-      const res  = await fetch("/api/program/add", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ name }) });
-      const data = await res.json();
+      const data = _prepMeta
+        ? await preparationMutation('/api/program/add', 'POST', {id: preparationId(), name})
+        : await (await fetch("/api/program/add", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ name }) })).json();
 
       if (data.status === "ok") {
         document.querySelectorAll('#slideStrip .strip-thumb').forEach(t => t.remove());
