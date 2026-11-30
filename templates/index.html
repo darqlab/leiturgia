@@ -1576,6 +1576,25 @@
     .ch-tile-name { font-size: 10px; font-weight: 700; color: var(--gold); letter-spacing: 0.05em; }
     .ch-tile-state { font-size: 8px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ch-audio-badge { font-size: 10px; margin-top: 2px; }
+    @media (max-width: 700px) {
+      header { padding:0 12px; flex:0 0 64px; gap:8px; }
+      .logo { gap:6px; }
+      .logo-icon { width:28px; height:28px; }
+      .logo-text { font-size:18px; }
+      .page-layout { flex-direction:column; overflow-y:auto; overflow-x:hidden; }
+      .slide-panel { display:flex; flex:0 0 auto; gap:8px; width:100%; min-width:0; height:auto; padding:8px; overflow-x:auto; }
+      .panel-top-bar { flex:0 0 auto; padding:0; }
+      .program-nav-item { flex:0 0 150px; min-width:0; margin:0; }
+      .main-content { flex:0 0 auto; height:auto; width:100%; overflow:visible; }
+      .container { padding:16px 12px; }
+      .right-panel { flex:0 0 auto; width:100%; min-width:0; height:auto; overflow:visible; border-left:0; border-top:1px solid var(--border); }
+      .item-header { gap:6px; padding:10px 8px; }
+      .item-header > div[style] { min-width:0; overflow-wrap:anywhere; }
+      .lyrics-query { min-width:0; }
+      .lyrics-search-row { flex-wrap:wrap; }
+      #preparationNotice button { margin-top:8px; }
+      #preparationReview button { display:block; width:100%; margin:8px 0; white-space:normal; }
+    }
   </style>
 </head>
 <body>

@@ -36,7 +36,8 @@ function renderPreparationSnapshot(snapshot) {
   const focusedClass=focused?.classList ? [...focused.classList].find(name=>name.startsWith('item-')) : null;
   const selection=typeof focused?.selectionStart==='number' ? [focused.selectionStart,focused.selectionEnd] : null;
   const main=document.querySelector('.main-content'), panel=document.querySelector('.slide-panel');
-  const scroll=[main.scrollTop,panel.scrollTop];
+  const layout=document.querySelector('.page-layout');
+  const scroll=[main.scrollTop,panel.scrollTop,layout.scrollTop];
   const activeProgram=_activeProgram;
   // Existing projection nodes and captured _projItem/_projStanzas remain snapshots.
   document.getElementById('mainContainer').innerHTML=snapshot.programs_html;
@@ -66,7 +67,7 @@ function renderPreparationSnapshot(snapshot) {
   _populateLangSelects();
   preparationBase=JSON.parse(collectProgram());
   _prepDirty=false;
-  main.scrollTop=scroll[0]; panel.scrollTop=scroll[1];
+  main.scrollTop=scroll[0]; panel.scrollTop=scroll[1];layout.scrollTop=scroll[2];
   const liveId=_projItem?.dataset.itemId;
   const exists=liveId && snapshot.document.service_programs.some(program=>program.items.some(item=>item.item_id===liveId));
   if (liveId && !exists) showPreparationNotice('The live item was removed from the prepared program. Current output continues until you choose another item.');

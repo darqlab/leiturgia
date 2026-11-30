@@ -281,11 +281,11 @@
         {% endfor %}
       </div>
       <div class="items-add-bar">
-        <button onclick="addProgramItem('{{ sp.id }}', 'participant')">+ Participant</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'song')">+ Song</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'content')">+ Content</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'video')">+ Video</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'image')">+ Image</button>
+        <button onclick="addProgramItem(this.closest('.service-program').dataset.programId, 'participant')">+ Participant</button>
+        <button onclick="addProgramItem(this.closest('.service-program').dataset.programId, 'song')">+ Song</button>
+        <button onclick="addProgramItem(this.closest('.service-program').dataset.programId, 'content')">+ Content</button>
+        <button onclick="addProgramItem(this.closest('.service-program').dataset.programId, 'video')">+ Video</button>
+        <button onclick="addProgramItem(this.closest('.service-program').dataset.programId, 'image')">+ Image</button>
       </div>
   </div>
   {% endfor %}
