@@ -596,8 +596,8 @@
 
       vid.play()
         .then(() => {
-          vid.muted = false;
-          socket.emit('media:status', { channel: CHANNEL, audio: 'ok' });
+          vid.muted = data.mute === true;
+          socket.emit('media:status', { channel: CHANNEL, audio: vid.muted ? 'muted' : 'ok' });
         })
         .catch(() => {
           // Stay muted — video still plays silently (acceptable on Smart TVs)
