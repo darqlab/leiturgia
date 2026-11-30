@@ -106,3 +106,15 @@ def test_remote_minutes_updates_existing_local_duration_field(store):
     body["items"][0]["minutes"] = 12
     item = merge_program(store.read(), "service", body)["items"][0]
     assert item["minutes"] == item["allotted_minutes"] == 12
+
+
+@pytest.mark.parametrize('kind', [None, {}, [], 1])
+def test_malformed_item_type_is_validation_error_not_worker_exception(kind):
+    from preparation_schema import merge_program
+    from preparation_store import PreparationError
+    document={'service_programs':[{'id':'service','name':'Service','time':'','items':[]}],
+              '_preparation':{'trash':{}}}
+    with pytest.raises(PreparationError) as error:
+        merge_program(document,'service',{'name':'Service','time':'','items':[
+            {'item_id':str(uuid.uuid4()),'type':kind}]})
+    assert error.value.status==422

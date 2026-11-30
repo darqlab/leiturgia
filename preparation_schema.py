@@ -103,6 +103,8 @@ def merge_program(document, program_id, payload, *, creating=False, followups=Fa
         seen.add(item_id)
         original = originals.get(item_id)
         item_type = incoming.get("type")
+        if not isinstance(item_type, str) or not item_type or len(item_type) > 64:
+            invalid("Invalid preparation item type.")
         if item_type not in ITEM_FIELDS:
             if original is None or item_type != original.get("type"):
                 invalid("This item type can only be managed locally.", "unsupported_item")

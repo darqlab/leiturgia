@@ -120,6 +120,9 @@ def validate_document(document):
         for item in items:
             if not isinstance(item, dict) or not valid_id(item.get("item_id")):
                 raise PreparationError(422, "invalid_preparation", "Missing or invalid item ID.")
+            item_type = item.get("type", "participant")
+            if not isinstance(item_type, str) or not item_type or len(item_type) > 64:
+                raise PreparationError(422, "invalid_preparation", "Invalid stored item type.")
             if item["item_id"] in item_ids:
                 raise PreparationError(422, "invalid_preparation", "Item IDs must be unique across programs.")
             item_ids.add(item["item_id"])
