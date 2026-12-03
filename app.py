@@ -378,6 +378,11 @@ def _prepare_lyrics(items):
                                     hint_number=item.get("hymn_number"),
                                     hint_title=item.get("title"))
                 item["lyrics"] = data["stanzas"]
+            elif re.fullmatch(r'(en|tl)-[0-9]+', key):
+                lang, number = key.split('-')
+                hymn = get_by_number(int(number), lang=lang)
+                if hymn:
+                    item['lyrics'] = hymn['stanzas']
         elif item.get("hymn_number") and not item.get("lyrics"):
             hymn_lang = item.get("hymn_lang", "en")
             result = get_by_number(int(item["hymn_number"]), lang=hymn_lang)
@@ -674,6 +679,12 @@ def get_lyrics(key):
                         "title": song.get("title")})
     path = _lyrics_path(key)
     if not os.path.exists(path):
+        if re.fullmatch(r'(en|tl)-[0-9]+', key):
+            lang, number = key.split('-')
+            hymn = get_by_number(int(number), lang=lang)
+            if hymn:
+                return jsonify({'status':'ok', 'stanzas':hymn['stanzas'],
+                                'hymn_number':hymn['number'], 'title':hymn['title']})
         return jsonify({"status": "error", "message": "Lyrics file not found"}), 404
     data = _load_lyrics(path)
     return jsonify({"status": "ok", "stanzas": data["stanzas"],

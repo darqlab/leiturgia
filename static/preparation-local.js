@@ -72,6 +72,7 @@ function renderPreparationSnapshot(snapshot) {
       input?.focus({preventScroll:true});
       if (selection && input?.setSelectionRange) {try{input.setSelectionRange(...selection);}catch{}}
       if(focusedClass==='lyrics-query'&&input?.value)hymnalSuggest(input);
+      if(item.dataset.itemType==='song')loadLyricsDisplay(item);
     }
   }
   for (const key of ['church','date','pianist','song_leader']) {

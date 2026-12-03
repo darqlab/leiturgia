@@ -138,6 +138,12 @@ operator = client.get('/').text
 assert 'id="cloud-editing-toggle"' in operator and 'id="cloud-update-status"' in operator
 assert 'id="preparationNotice"' not in operator
 assert 'Refresh slide previews' not in operator
+# Cloud-selected hymns resolve from the local DB without a prior lyrics-search/cache request.
+uncached = client.get('/api/lyrics/en-690')
+assert uncached.status_code == 200 and uncached.json['stanzas']
+song = {'type':'song','hymn_number':'690','hymn_lang':'en','lyrics_key':'en-690'}
+local._prepare_lyrics([song])
+assert song['lyrics'] == uncached.json['stanzas']
 (runtime / 'settings.html').write_text(settings.text)
 local._preparation_worker.close()
 print('HTTP/eventlet smoke: all assertions passed')

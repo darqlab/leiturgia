@@ -6,6 +6,26 @@ from preparation_store import PreparationError
 from test_preparation_store import document, store, payload
 
 
+def test_cloud_hymn_selection_gets_local_lyrics_key_at_save(store):
+    body = payload()['program']
+    body['items'] = [{'item_id':str(uuid.uuid4()), 'type':'song', 'title':'Hymn',
+                      'hymn_number':'7', 'hymn_lang':'en', 'lyrics_key':''}]
+    saved = merge_program(store.read(), 'service', body)
+    assert saved['items'][0]['lyrics_key'] == 'en-7'
+    # Subsequent edits to the resolved reference remain valid.
+    doc = store.read()
+    doc['service_programs'][0] = saved
+    body['items'][0]['lyrics_key'] = 'en-7'
+    assert merge_program(doc, 'service', body)['items'][0]['lyrics_key'] == 'en-7'
+
+
+@pytest.mark.parametrize('query', ['7', '#7'])
+def test_local_catalog_search_accepts_hymn_numbers(store, query):
+    result = catalog(store.read(), kind='hymns', query=query, lang='en')
+    assert result['entries'][0]['number'] == '7'
+    assert all(row['number'].startswith('7') for row in result['entries'])
+
+
 @pytest.mark.parametrize("field,value", [("name", ""), ("name", "a" * 201), ("time", 17), ("items", None), ("_preparation", {}), ("media_url", "/x")])
 def test_program_allowlist_and_types(store, field, value):
     body = payload()["program"]

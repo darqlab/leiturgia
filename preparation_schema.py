@@ -66,6 +66,9 @@ def validate_item_fields(item):
 def reference_exists(item):
     key = item.get("lyrics_key", "")
     number = item.get("hymn_number", "")
+    lang = item.get("hymn_lang", "en")
+    if isinstance(number, str) and number.isdecimal() and (not key or key == f"{lang}-{int(number)}"):
+        return bool(hymnal.get_by_number(int(number), lang))
     if key:
         ref = songlib.parse_ref(key)
         return bool(ref and songlib.get_song(*ref))
@@ -127,6 +130,8 @@ def merge_program(document, program_id, payload, *, creating=False, followups=Fa
             if original is None or any(merged.get(k) != original.get(k) for k in refs):
                 if not resolve_reference(merged):
                     invalid("Song reference does not exist in the local catalog.")
+            if isinstance(merged.get("hymn_number"), str) and merged['hymn_number'].isdecimal() and not merged.get("lyrics_key"):
+                merged["lyrics_key"] = f"{merged.get('hymn_lang', 'en')}-{int(merged['hymn_number'])}"
         items.append(merged)
     result = {**deepcopy(stored), "name": name, "time": payload["time"], "items": items}
     for field in FOLLOWUP_FIELDS & payload.keys():
@@ -160,8 +165,10 @@ def catalog(document, *, kind, lang="en", offset=0, limit=50, query=""):
         if lang not in ("en", "tl"):
             invalid("Invalid hymn language.")
         # Existing read-only local metadata reader; never return lyrics bodies.
-        entries = [{**entry, "number": str(entry["number"]), "lang": lang}
-                   for entry in hymnal.search_titles(query, limit=10_000, lang=lang)]
+        number_query = query.strip().removeprefix('#').strip()
+        matches = (hymnal.search_by_number_prefix(number_query, limit=10_000, lang=lang)
+                   if number_query.isdecimal() else hymnal.search_titles(query, limit=10_000, lang=lang))
+        entries = [{**entry, "number": str(entry["number"]), "lang": lang} for entry in matches]
     elif kind == "songs":
         entries = [{**row, "key": f"lib:{row['collection']}:{row['slug']}"}
                    for row in songlib.list_songs() if query.casefold() in row["title"].casefold()]

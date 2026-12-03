@@ -10,6 +10,8 @@ Implemented on `feat/preparation-gateway`; independent review remains required. 
 
 ## Operator behavior
 
+Cloud hymn selections are resolved to local `en-N` / `tl-N` lyrics keys when saved. Uncached keyed hymns load directly from the local hymnal database for lyrics display and generation; an already open song form reloads its lyrics on preparation refresh. This needs no extra Local Search Lyrics action and does not change the projected item. Metadata catalog queries accept hymn numbers or `#N` prefixes as well as titles.
+
 PIN-authenticated Settings pairs through `/api/cloud/preparation-link`, pins church/device/public key/key ID and restarts the one agent. It does not copy programs. Unlink stops remote access while keeping LAN data/control. Existing churches require the reviewed maintenance migration; new preparation-mode churches select their verified connected host in cloud Settings.
 
 LAN preparation writes require exact Origin, store/revision headers, UUID intent and original UTC timestamp. `/api/program` excludes server bookkeeping and returns no-store/revision headers. `/api/preparation/view` returns one coherent preparation snapshot/fragments; `/api/preparation/revision`, `/programs` and `/requests/<id>` support repair/lock summaries and receipt reconciliation. Lock writes remain LAN-only.
