@@ -33,7 +33,11 @@ function renderPreparationSnapshot(snapshot) {
   const editing=document.getElementById(_activeItemId);
   const editingId=editing?.dataset.itemId;
   const focused=document.activeElement;
-  const focusedClass=focused?.classList ? [...focused.classList].find(name=>name.startsWith('item-')) : null;
+  const focusedClass=focused?.classList ? [...focused.classList].find(name=>name.startsWith('item-')||name==='lyrics-query') : null;
+  const searches=new Map([...document.querySelectorAll('#mainContainer .program-item')].map(item=>[item.dataset.itemId,{
+    query:item.querySelector('.lyrics-query')?.value,
+    hymn:item.querySelector('.item-hymn')?.value||'',key:item.querySelector('.lyrics-key')?.value||'',
+  }]));
   const selection=typeof focused?.selectionStart==='number' ? [focused.selectionStart,focused.selectionEnd] : null;
   const main=document.querySelector('.main-content'), panel=document.querySelector('.slide-panel');
   const layout=document.querySelector('.page-layout');
@@ -41,6 +45,11 @@ function renderPreparationSnapshot(snapshot) {
   const activeProgram=_activeProgram;
   // Existing projection nodes and captured _projItem/_projStanzas remain snapshots.
   document.getElementById('mainContainer').innerHTML=snapshot.programs_html;
+  document.querySelectorAll('#mainContainer .program-item').forEach(item=>{
+    const search=searches.get(item.dataset.itemId),input=item.querySelector('.lyrics-query');
+    if(input&&search&&search.hymn===(item.querySelector('.item-hymn')?.value||'')&&search.key===(item.querySelector('.lyrics-key')?.value||''))input.value=search.query||'';
+  });
+  document.querySelectorAll('.service-program').forEach(node=>{const lock=node.querySelector('.preparation-lock');if(lock)lock.disabled=_prepLockBusy.has(node.dataset.programId);});
   panel.querySelectorAll('.program-nav-item').forEach(node=>node.remove());
   panel.insertAdjacentHTML('beforeend',snapshot.navigation_html);
   document.querySelectorAll('.program-nav-item').forEach(node=>node.classList.toggle('active',node.dataset.programId===activeProgram));
@@ -57,6 +66,7 @@ function renderPreparationSnapshot(snapshot) {
       const input=focusedClass ? item.querySelector('.'+CSS.escape(focusedClass)) : null;
       input?.focus({preventScroll:true});
       if (selection && input?.setSelectionRange) {try{input.setSelectionRange(...selection);}catch{}}
+      if(focusedClass==='lyrics-query'&&input?.value)hymnalSuggest(input);
     }
   }
   for (const key of ['church','date','pianist','song_leader']) {
@@ -145,7 +155,7 @@ async function retryPreparationIntent() {
 
 async function reviewPreparationChanges() {
   if (!_prepMeta) return;
-  if (_prepDirty) preparationPause('Review is open. Unsaved input is retained; apply reviewed changes or load the latest version before saving.');
+  if (_prepDirty) preparationPause('Preparation is paused for review. Unsaved input is retained; apply reviewed changes or load the latest version before saving.');
   try {
     if (!await reconcilePreparationIntent()) return;
     preparationLatest=await preparationSnapshot();

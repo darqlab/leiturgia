@@ -1854,6 +1854,7 @@
   let _prepWrites = Promise.resolve();
   let _prepPending = null;
   const _prepOwnRequests = new Set();
+  const _prepLockBusy = new Set();
   window.addEventListener('beforeunload', event => {
     if (_prepMeta && (_prepDirty || _prepPending)) { event.preventDefault(); event.returnValue = ''; }
   });
@@ -1922,6 +1923,9 @@
   async function toggleRemoteLock(button) {
     if (!_prepMeta || _prepPaused) return;
     const id = button.closest('.service-program').dataset.programId;
+    if (_prepLockBusy.has(id)) return;
+    _prepLockBusy.add(id);
+    const currentButton = () => [...document.querySelectorAll('.service-program')].find(node => node.dataset.programId === id)?.querySelector('.preparation-lock');
     button.disabled = true;
     try {
       await autoSaveNow();
@@ -1938,10 +1942,11 @@
         expected_revision: program.revision, locked: !program.locked,
       });
       _prepMeta.program_meta[id] = result;
-      button.textContent = result.locked ? 'Allow remote preparation' : 'Lock remote preparation';
+      const shown = currentButton();
+      if (shown) shown.textContent = result.locked ? 'Allow remote preparation' : 'Lock remote preparation';
       toast(result.locked ? 'Remote preparation locked' : 'Remote preparation allowed', 'success');
     } catch (error) { toast(error.message, 'error'); }
-    finally { button.disabled = false; }
+    finally { _prepLockBusy.delete(id); button.disabled = false; const shown = currentButton(); if (shown) shown.disabled = false; }
   }
   // ── Add new program item from sidebar buttons ─────────────────────────────
   function addProgramItem(programId, type) {
@@ -2216,6 +2221,7 @@
     // Open the new item in edit mode
     selectItem(domId);
     _populateLangSelects();
+    if (_prepMeta) scheduleAutoSave();
   }
 
   // ── Content item formatting toolbar ───────────────────────────────────────
@@ -2462,6 +2468,7 @@
           qInput.value = data.title || query;
           const disp = itemEl?.querySelector(".lyrics-display");
           if (disp) { disp.innerHTML = ""; delete disp.dataset.loaded; loadLyricsDisplay(itemEl); }
+          scheduleAutoSave();
           return;
         }
         const src = data.source === "cache" ? "cached" : "fetched from web";
@@ -2488,6 +2495,7 @@
         else if (hymnNum)         qInput.value = `#${hymnNum}`;
         const disp = itemEl?.querySelector(".lyrics-display");
         if (disp) { disp.innerHTML = ""; delete disp.dataset.loaded; loadLyricsDisplay(itemEl); }
+        scheduleAutoSave();
       } else {
         status.textContent = data.message || "No lyrics found";
         status.className = "lyrics-status-text err";
@@ -2524,6 +2532,7 @@
         outline.querySelector(".outline-title").textContent = partVal;
       }
     }
+    scheduleAutoSave();
   }
 
   // ── Collect full program from DOM ─────────────────────────────────────────
@@ -2724,6 +2733,9 @@
   }
 
   document.getElementById("mainContainer").addEventListener("input", function(e) {
+    // Searching does not change the prepared item. Saving here replaces the
+    // search field with the persisted item before a result can be selected.
+    if (e.target.classList.contains("lyrics-query")) return;
     const item = e.target.closest(".program-item");
     if (!item) { scheduleAutoSave(); return; }
     delete item.dataset.new;
@@ -2757,7 +2769,9 @@
     if (e.target.classList.contains("item-participant")) syncItemHeader(item);
     scheduleAutoSave();
   });
-  document.getElementById("mainContainer").addEventListener("change", scheduleAutoSave);
+  document.getElementById("mainContainer").addEventListener("change", function(e) {
+    if (!e.target.classList.contains("lyrics-query")) scheduleAutoSave();
+  });
 
   // Escape key → close active item
   document.addEventListener("keydown", function(e) {
@@ -4136,6 +4150,7 @@
       const disp = programItem?.querySelector(".lyrics-display");
       if (disp) { disp.innerHTML = ""; delete disp.dataset.loaded; loadLyricsDisplay(programItem); }
       drop.classList.remove("open");
+      scheduleAutoSave();
       return;
     }
 
