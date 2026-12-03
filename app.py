@@ -36,6 +36,9 @@ from roles import RoleManager
 from order_of_service import OrderOfServiceManager
 from cloud_agent import agent as cloud_agent
 from jsonio import atomic_write_json
+from preparation_store import PreparationError, strict_loads
+from preparation_worker import PreparationWorker
+from eventlet import tpool
 from version import get_version
 
 app = Flask(__name__)
@@ -68,6 +71,67 @@ DATA_FILE    = "data/program.json"
 HISTORY_FILE = "data/history.json"
 HISTORY_MAX  = 6
 LYRICS_DIR   = "data/lyrics"
+
+_preparation_worker = PreparationWorker(DATA_FILE)
+cloud_agent.set_preparation_worker(_preparation_worker)
+cloud_agent._test_transport()  # Refuse accidental test-mode transport outside test deployments.
+
+
+def _preparation_active():
+    return bool(_config.get("preparation_store_enabled") or _config.get("cloud_mode") == "preparation_v1")
+
+
+def _preparation_call(method, *args, **kwargs):
+    # tpool bridges the green request to one real command worker. Never flock on hub.
+    return tpool.execute(_preparation_worker.call, method, *args, **kwargs)
+
+
+def _preparation_intent():
+    origin = request.headers.get("Origin")
+    if origin != request.host_url.rstrip("/"):
+        raise PreparationError(403, "permission_denied", "Same-origin LAN preparation request required.")
+    values = {"store_id": request.headers.get("X-Preparation-Store"),
+              "request_id": request.headers.get("Idempotency-Key"),
+              "created_at": request.headers.get("X-Preparation-Created-At")}
+    if not all(values.values()):
+        raise PreparationError(428, "precondition_required", "Store and request metadata are required.")
+    return values
+
+
+def _document_revision_header():
+    value = request.headers.get("X-Preparation-Revision")
+    if value is None:
+        raise PreparationError(428, "precondition_required", "Current document revision is required.")
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        raise PreparationError(422, "invalid_preparation", "Invalid document revision.") from None
+
+
+def _preparation_json():
+    raw = request.get_data(cache=False)
+    if len(raw) > 32 * 1024 * 1024:
+        raise PreparationError(413, "payload_too_large", "Preparation request is too large.")
+    try:
+        return strict_loads(raw)
+    except (ValueError, UnicodeError):
+        raise PreparationError(422, "invalid_preparation", "Invalid preparation JSON.") from None
+
+
+def _preparation_response(body, metadata):
+    response = jsonify(body)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Preparation-Store"] = metadata["store_id"]
+    response.headers["X-Preparation-Revision"] = str(metadata["document_revision"])
+    return response
+
+
+@app.errorhandler(PreparationError)
+def _preparation_error(error):
+    response = jsonify(error.envelope(request.headers.get("Idempotency-Key")))
+    response.headers["Cache-Control"] = "no-store"
+    return response, error.status
+
 
 
 def _lyrics_key(query: str) -> str:
@@ -175,12 +239,16 @@ def _migrate_items(items, prefix="item"):
 
 
 def load_program():
+    if _preparation_active():
+        return _preparation_call("read")
     if os.path.exists(DATA_FILE):
         data = None
         for attempt in range(3):
             try:
                 with open(DATA_FILE) as f:
                     data = json.load(f)
+                if "_preparation" in data:
+                    raise PreparationError(503, "store_invalid", "Migrated store requires preparation_store_enabled.")
                 break
             except json.JSONDecodeError:
                 if attempt == 2:
@@ -250,7 +318,7 @@ def _ensure_item_ids(program: dict) -> None:
 
 def save_program(data):
     _ensure_item_ids(data)
-    atomic_write_json(DATA_FILE, data)
+    _preparation_call("write_legacy", data)
     logger.info("program saved (%d program(s))", len(data.get("service_programs", [])))
 
 
@@ -310,6 +378,11 @@ def _prepare_lyrics(items):
                                     hint_number=item.get("hymn_number"),
                                     hint_title=item.get("title"))
                 item["lyrics"] = data["stanzas"]
+            elif re.fullmatch(r'(en|tl)-[0-9]+', key):
+                lang, number = key.split('-')
+                hymn = get_by_number(int(number), lang=lang)
+                if hymn:
+                    item['lyrics'] = hymn['stanzas']
         elif item.get("hymn_number") and not item.get("lyrics"):
             hymn_lang = item.get("hymn_lang", "en")
             result = get_by_number(int(item["hymn_number"]), lang=hymn_lang)
@@ -368,7 +441,11 @@ def _server_ip() -> str:
 @operator_required
 def index():
     program = load_program()
-    return render_template("index.html", program=program, server_ip=_server_ip())
+    meta = program.get("_preparation")
+    preparation_state = {key: meta[key] for key in ("store_id", "document_revision", "program_meta")} if meta else None
+    if preparation_state is not None:
+        preparation_state['cloud_editing_allowed'] = meta.get('cloud_editing_allowed', True)
+    return render_template("index.html", program=program, preparation_state=preparation_state, server_ip=_server_ip())
 
 
 @app.route("/api/health")
@@ -399,15 +476,95 @@ def health():
     return jsonify(body), 200 if healthy else 503
 
 
+@app.route("/api/preparation/view")
+@operator_required
+def preparation_view():
+    if not _preparation_active():
+        raise PreparationError(503, 'store_invalid', 'Preparation store is not initialized/enabled.')
+    document = _preparation_call('read')
+    meta = document['_preparation']
+    state = {key: meta[key] for key in ('store_id', 'document_revision', 'program_meta')}
+    state['cloud_editing_allowed'] = meta.get('cloud_editing_allowed', True)
+    return _preparation_response({**state, 'document': {k:v for k,v in document.items() if k != '_preparation'},
+        'programs_html': render_template('_preparation_programs.html', program=document, preparation_state=state),
+        'navigation_html': render_template('_preparation_nav.html', program=document)}, meta)
+
+
+@app.route("/api/preparation/requests/<request_id>")
+@operator_required
+def preparation_request_result(request_id):
+    if not _preparation_active():
+        raise PreparationError(503, 'store_invalid', 'Preparation store is not initialized/enabled.')
+    _, result, _ = _preparation_call('execute', 'request.get',
+        {'request_id': request_id, 'created_at': request.args.get('created_at')},
+        actor={'source':'local','id':'lan-operator'}, store_id=request.headers.get('X-Preparation-Store'))
+    response = jsonify(result)
+    response.headers['Cache-Control'] = 'no-store'
+    return response
+
+
+@app.route("/api/preparation/programs")
+@operator_required
+def preparation_programs():
+    if not _preparation_active():
+        raise PreparationError(503, "store_invalid", "Preparation store is not initialized/enabled.")
+    _, result, _ = _preparation_call("execute", "program.list", {}, actor={"source": "local", "id": "lan-operator"})
+    return _preparation_response(result, result)
+
+
+@app.route("/api/preparation/revision")
+@operator_required
+def preparation_revision():
+    if not _preparation_active():
+        raise PreparationError(503, "store_invalid", "Preparation store is not initialized/enabled.")
+    _, result, _ = _preparation_call("execute", "revision.get", {},
+                                    actor={"source": "local", "id": "lan-operator"})
+    return _preparation_response(result, result)
+
+
+@app.route("/api/preparation/cloud-editing", methods=["PUT"])
+@operator_required
+def preparation_cloud_editing():
+    if not _preparation_active():
+        raise PreparationError(503, 'store_invalid', 'Preparation store is not initialized/enabled.')
+    intent = _preparation_intent()
+    data = _preparation_json()
+    if not isinstance(data, dict) or set(data) != {'allowed'}:
+        raise PreparationError(422, 'invalid_preparation', 'Expected Cloud editing permission.')
+    _, result, _ = _preparation_call('set_cloud_editing', data['allowed'], **intent)
+    return _preparation_response(result, result)
+
+
+@app.route("/api/preparation/programs/<program_id>/lock", methods=["PUT"])
+@operator_required
+def preparation_lock(program_id):
+    if not _preparation_active():
+        raise PreparationError(503, "store_invalid", "Preparation store is not initialized/enabled.")
+    intent = _preparation_intent()
+    data = _preparation_json()
+    if not isinstance(data, dict) or set(data) != {"expected_revision", "locked"}:
+        raise PreparationError(422, "invalid_preparation", "Expected revision and lock state required.")
+    _, result, _ = _preparation_call("set_lock", program_id, **data, **intent)
+    return _preparation_response(result, result)
+
+
 @app.route("/api/program", methods=["GET"])
 @operator_required
 def get_program():
-    return jsonify(load_program())
+    data = load_program()
+    if _preparation_active():
+        return _preparation_response({k: v for k, v in data.items() if k != "_preparation"}, data["_preparation"])
+    return jsonify(data)
 
 
 @app.route("/api/program", methods=["POST"])
 @operator_required
 def save_program_route():
+    if _preparation_active():
+        intent = _preparation_intent()
+        _, result, _ = _preparation_call("save_document", _preparation_json(),
+            expected_document_revision=_document_revision_header(), **intent)
+        return _preparation_response(result, result)
     data = request.get_json()
     save_program(data)
     save_history(data)
@@ -522,6 +679,12 @@ def get_lyrics(key):
                         "title": song.get("title")})
     path = _lyrics_path(key)
     if not os.path.exists(path):
+        if re.fullmatch(r'(en|tl)-[0-9]+', key):
+            lang, number = key.split('-')
+            hymn = get_by_number(int(number), lang=lang)
+            if hymn:
+                return jsonify({'status':'ok', 'stanzas':hymn['stanzas'],
+                                'hymn_number':hymn['number'], 'title':hymn['title']})
         return jsonify({"status": "error", "message": "Lyrics file not found"}), 404
     data = _load_lyrics(path)
     return jsonify({"status": "ok", "stanzas": data["stanzas"],
@@ -594,6 +757,15 @@ def songlib_song(collection, slug):
 @app.route("/api/program/add", methods=["POST"])
 @operator_required
 def add_program():
+    if _preparation_active():
+        intent = _preparation_intent()
+        data = _preparation_json()
+        if not isinstance(data, dict) or set(data) != {"id", "name"}:
+            raise PreparationError(422, "invalid_preparation", "Program ID and name are required.")
+        _, result, _ = _preparation_call("execute_lan", "program.create", {
+            "id": data["id"], "program": {"name": data["name"], "time": "", "items": []}},
+            expected_document_revision=_document_revision_header(), **intent)
+        return _preparation_response({"status": "ok", "id": result["program"]["id"]}, result)
     data = request.get_json()
     name = (data.get("name") or "").strip()
     if not name:
@@ -618,6 +790,11 @@ def get_projection_state():
 @app.route("/api/programs/<program_id>", methods=["DELETE"])
 @operator_required
 def delete_program(program_id):
+    if _preparation_active():
+        intent = _preparation_intent()
+        _, result, _ = _preparation_call("execute_lan", "program.delete", {"id": program_id},
+            expected_document_revision=_document_revision_header(), **intent)
+        return _preparation_response({"ok": True}, {**result, "store_id": intent["store_id"]})
     program = load_program()
     programs = program.get("service_programs", [])
     if len(programs) <= 1:
@@ -845,6 +1022,8 @@ def api_themes():
 # ── SocketIO event handlers ──────────────────────────────────────────────────
 @socketio.on('connect')
 def on_connect():
+    if session.get('operator'):
+        join_room('preparation-operators')
     logger_socket.debug("connect: sid=%s", request.sid)
 
 
@@ -1147,6 +1326,12 @@ def on_program_item_set(data):
         emit('error', {'message': 'Item is disabled'})
         return
 
+    if _preparation_active():
+        try:
+            _preparation_call("set_live_program", program_id)
+        except PreparationError as error:
+            emit('error', error.envelope())
+            return
     is_timed = item.get('timed', True)
     allotted_mins = item.get('allotted_minutes') or _DEFAULT_ALLOTTED.get(item.get('type', 'participant'), 5)
     allotted_secs = int(allotted_mins) * 60
@@ -1449,7 +1634,7 @@ def api_settings_pin():
 @operator_required
 def settings():
     cfg = cloud_agent._load_config()
-    return render_template('settings.html', enable_self_update=cfg.get('enable_self_update', False))
+    return render_template('settings.html', enable_self_update=cfg.get('enable_self_update', False), preparation_mode=_preparation_active())
 
 
 @app.route('/api/cloud/status')
@@ -1459,15 +1644,18 @@ def api_cloud_status():
         cfg = json.load(f)
     return jsonify({
         'status':      cloud_agent.status,
+        'mode':        cfg.get('cloud_mode', 'legacy_sync'),
         'linked':      cloud_agent.linked,
         'cloud_url':   cfg.get('cloud_url', ''),
-        'cloud_token': cfg.get('cloud_token', ''),
+        'cloud_token': '' if _preparation_active() else cfg.get('cloud_token', ''),
     })
 
 
 @app.route('/api/cloud/link', methods=['POST'])
 @operator_required
 def api_cloud_link():
+    if _preparation_active():
+        raise PreparationError(410, 'legacy_sync_disabled', 'Use the explicit preparation pairing flow.')
     data = request.get_json() or {}
     cloud_url   = (data.get('cloud_url') or '').strip().rstrip('/')
     cloud_token = (data.get('cloud_token') or '').strip()
@@ -1503,21 +1691,71 @@ def api_cloud_link():
     return jsonify({'status': 'error', 'message': msg}), 400
 
 
+@app.route('/api/cloud/preparation-link', methods=['POST'])
+@operator_required
+def api_cloud_preparation_link():
+    from urllib.parse import urlsplit
+    from preparation_protocol import Pairing
+    if request.headers.get('Origin') != request.host_url.rstrip('/'):
+        raise PreparationError(403, 'permission_denied', 'Same-origin LAN pairing is required.')
+    data = _preparation_json()
+    if not isinstance(data, dict) or set(data) != {'cloud_url', 'cloud_token'}:
+        raise PreparationError(422, 'invalid_preparation', 'Cloud URL and device token are required.')
+    issuer, token = data['cloud_url'], data['cloud_token']
+    if not isinstance(issuer, str) or not isinstance(token, str) or not re.fullmatch(r'ltrg_[0-9a-f]{64}', token):
+        raise PreparationError(422, 'invalid_preparation', 'Invalid cloud pairing details.')
+    issuer = issuer.rstrip('/')
+    parsed = urlsplit(issuer)
+    if ((parsed.scheme != 'https' and not (cloud_agent._test_transport() and parsed.scheme == 'http'))
+            or not parsed.hostname or parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path):
+        raise PreparationError(422, 'invalid_preparation', 'Use the approved HTTPS cloud base URL.')
+    # Initialization/migration is explicit and must precede linking; no TOFU on reconnect.
+    document = _preparation_call('read')
+    try:
+        response = requests.post(issuer + '/api/v1/devices/register', json={'preparation': True},
+                                 headers={'Authorization': 'Bearer ' + token}, timeout=10, allow_redirects=False)
+        if response.status_code != 200:
+            raise ValueError('Cloud pairing rejected')
+        paired = response.json()
+        pairing = Pairing(issuer=issuer, church_id=paired['church_id'], device_id=paired['device_id'],
+                          public_key=paired['preparation_public_key'], key_id=paired['preparation_key_id'])
+        pairing.validate(test_mode=cloud_agent._test_transport())
+    except Exception:
+        raise PreparationError(503, 'protocol_mismatch', 'Cloud preparation pairing failed; existing trust was retained.') from None
+    with open('config.json') as stream:
+        cfg = json.load(stream)
+    cfg.update(cloud_enabled=True, cloud_mode='preparation_v1', preparation_store_enabled=True,
+               cloud_url=issuer, cloud_token=token, cloud_church_id=pairing.church_id, cloud_device_id=pairing.device_id,
+               cloud_preparation_public_key=pairing.public_key, cloud_preparation_key_id=pairing.key_id,
+               preparation_store_id=document['_preparation']['store_id'])
+    atomic_write_json('config.json', cfg, durable=True)
+    _config.update(cfg)
+    cloud_agent.restart()
+    return jsonify({'status': 'ok', 'church_id': pairing.church_id, 'device_id': pairing.device_id,
+                    'store_id': document['_preparation']['store_id'], 'key_id': pairing.key_id})
+
+
 @app.route('/api/cloud/unlink', methods=['POST'])
 @operator_required
 def api_cloud_unlink():
+    if _preparation_active() and request.headers.get('Origin') != request.host_url.rstrip('/'):
+        raise PreparationError(403, 'permission_denied', 'Same-origin LAN unlink is required.')
     with open('config.json') as f:
         cfg = json.load(f)
     cfg['cloud_enabled'] = False
     cfg['cloud_token']   = ''
     cfg['cloud_url']     = ''
-    atomic_write_json('config.json', cfg)
+    atomic_write_json('config.json', cfg, durable=True)
+    _config.update(cfg)
+    cloud_agent.restart()
     return jsonify({'status': 'ok'})
 
 
 @app.route('/api/cloud/sync-status')
 @operator_required
 def api_cloud_sync_status():
+    if _preparation_active():
+        raise PreparationError(410, 'legacy_sync_disabled', 'Copy-sync is disabled in preparation mode.')
     try:
         with open(DATA_FILE) as f:
             local = json.load(f)
@@ -1551,6 +1789,8 @@ def api_cloud_sync_status():
 @app.route('/api/cloud/sync', methods=['POST'])
 @operator_required
 def api_cloud_sync():
+    if _preparation_active():
+        raise PreparationError(410, "legacy_sync_disabled", "Copy-sync is disabled in preparation mode.")
     data      = request.get_json() or {}
     direction = data.get('direction')
     if direction not in ('pi_to_cloud', 'cloud_to_pi'):
@@ -1584,7 +1824,7 @@ def api_cloud_sync():
         return jsonify({'ok': False, 'error': str(exc)}), 502
 
     try:
-        atomic_write_json(DATA_FILE, program_data)
+        _preparation_call("write_legacy", program_data)
         logger.info("cloud applied program update")
         cloud_agent._pending_ui_notify = True
     except Exception as exc:
@@ -2384,6 +2624,13 @@ def _handle_socketio_error(exc):
 def _cloud_update_pump():
     """Poll cloud_agent flag from eventlet green thread — safe to call socketio.emit here."""
     while True:
+        while True:
+            try:
+                event = _preparation_worker.events.get_nowait()
+            except _preparation_worker.queue.Empty:
+                break
+            socketio.emit('preparation:changed', event, room='preparation-operators', namespace='/')
+            cloud_agent.notify_preparation_changed(event)
         if cloud_agent._pending_ui_notify:
             cloud_agent._pending_ui_notify = False
             socketio.emit('program:cloud:update', {}, namespace='/')
@@ -2401,9 +2648,4 @@ if __name__ == "__main__":
     os.makedirs("output",      exist_ok=True)
     os.makedirs("media/images", exist_ok=True)
     os.makedirs("media/videos", exist_ok=True)
-    for _p in glob.glob(os.path.join(os.path.dirname(DATA_FILE), ".tmp-*.json")):
-        try:
-            os.unlink(_p)
-        except OSError:
-            pass
     socketio.run(app, host="0.0.0.0", port=5000, debug=False)

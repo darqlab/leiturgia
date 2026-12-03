@@ -17,6 +17,7 @@ from any device on the same network.
 - **Multi-language hymnal** — English (695 hymns) and Tagalog (237 hymns) hymnals bundled as independent SQLite databases; language selector per song item in the operator console; extensible — adding Cebuano, Ilocano, or any future language requires only a new DB file, no code changes
 - **10 projection themes** — switchable color themes for the projection display
 - **Media support** — upload images/videos or paste URLs; send directly to projection
+- **Local-dependent cloud preparation** — the feature branch relays preparation to this local store; remote edits never control live output. See [implementation status](docs/preparation_gateway.md) for migration and verification gates.
 - **PIN authentication** — operator console protected by a configurable PIN
 - **Program history** — rolling view of the last 6 saved programs
 

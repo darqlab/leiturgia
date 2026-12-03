@@ -105,3 +105,8 @@ git -C /home/dennis/Projects/Leiturgia ls-files | \
 - **`data/hymns_en.db` / `data/hymns_tl.db` are the exception** — tracked in git, synced to staging on update.
 - Staging venv lives at `/opt/yard/leiturgia/.venv` — managed by `install.sh`.
 - All `program.json`/state-file writes must go through `jsonio.atomic_write_json` — never `open(path, "w")` directly.
+
+
+## Preparation gateway branch (2026-11-30)
+
+See `docs/preparation_gateway.md` for implemented branch behavior and pending independent review. Preparation mode uses `preparation_store`/`preparation_service` through the native worker, including LAN full-document writers; do not write migrated program.json through a legacy path. Pairing pins Ed25519 trust, and grants are revalidated under the store lock. Only preparation metadata crosses the coordinator socket; live control stays on the LAN. Clean fragment refresh must preserve the existing live iframe/selection/playback/timer. Migration is explicit and manifest-driven; no read initializes metadata and rollback never silently restores a stale copy or enables sync.

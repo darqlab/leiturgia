@@ -66,6 +66,8 @@
     .logo-text { font-family: 'Cormorant Garamond', serif; font-size: 20px; font-weight: 600; letter-spacing: 0.02em; }
     .logo-text span { color: var(--gold); }
     .header-actions { display: flex; gap: 6px; align-items: center; }
+    .hdr-cloud-btn { width:auto!important; padding:0 10px; white-space:nowrap; font-size:11px; }
+    .cloud-update-status { max-width:210px; color:var(--gold); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .hdr-icon-btn {
       width: 34px; height: 34px;
       display: flex; align-items: center; justify-content: center;
@@ -115,6 +117,7 @@
     }
 
     /* ── Slide panel (LibreOffice Impress-style) ── */
+    #preparationRetry[hidden] { display:none !important; }
     .slide-panel {
       width: 220px;
       min-width: 220px;
@@ -1575,6 +1578,24 @@
     .ch-tile-name { font-size: 10px; font-weight: 700; color: var(--gold); letter-spacing: 0.05em; }
     .ch-tile-state { font-size: 8px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ch-audio-badge { font-size: 10px; margin-top: 2px; }
+    @media (max-width: 700px) {
+      header { padding:0 12px; flex:0 0 64px; gap:8px; }
+      .logo { gap:6px; }
+      .logo-icon { width:28px; height:28px; }
+      .logo-text { font-size:18px; }
+      .page-layout { flex-direction:column; overflow-y:auto; overflow-x:hidden; }
+      .slide-panel { display:flex; flex:0 0 auto; gap:8px; width:100%; min-width:0; height:auto; padding:8px; overflow-x:auto; }
+      .panel-top-bar { flex:0 0 auto; padding:0; }
+      .program-nav-item { flex:0 0 150px; min-width:0; margin:0; }
+      .main-content { flex:0 0 auto; height:auto; width:100%; overflow:visible; }
+      .container { padding:16px 12px; }
+      .right-panel { flex:0 0 auto; width:100%; min-width:0; height:auto; overflow:visible; border-left:0; border-top:1px solid var(--border); }
+      .item-header { gap:6px; padding:10px 8px; }
+      .item-header > div[style] { min-width:0; overflow-wrap:anywhere; }
+      .lyrics-query { min-width:0; }
+      .lyrics-search-row { flex-wrap:wrap; }
+      #preparationReview button { display:block; width:100%; margin:8px 0; white-space:normal; }
+    }
   </style>
 </head>
 <body>
@@ -1585,6 +1606,13 @@
     <div class="logo-text">Lei<span>turgia</span></div>
   </div>
   <div class="header-actions">
+    {% if preparation_state %}
+    <span id="cloud-update-status" class="cloud-update-status" role="status" aria-live="polite" hidden></span>
+    <button type="button" class="hdr-icon-btn hdr-cloud-btn" id="cloud-editing-toggle" onclick="toggleCloudEditing(this)"
+      aria-pressed="{{ 'true' if preparation_state.cloud_editing_allowed else 'false' }}">
+      {{ 'Block Cloud editing' if preparation_state.cloud_editing_allowed else 'Allow Cloud editing' }}
+    </button>
+    {% endif %}
     <!-- Open main display (ch1) -->
     <a href="/ch1" target="_blank" class="hdr-icon-btn hdr-display-btn" title="Open main display (ch1)">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1627,20 +1655,7 @@
   </div>
 
   <!-- Program name list -->
-  {% for sp in program.service_programs %}
-  <div class="program-nav-item{% if loop.first %} active{% endif %}"
-       data-program-id="{{ sp.id }}"
-       data-program-name="{{ sp.name | e }}"
-       draggable="true"
-       onclick="switchPanelSection('{{ sp.id }}')">
-    <span class="program-nav-drag" title="Drag to reorder">⠿</span>
-    <span class="program-nav-name" title="Double-click to rename" ondblclick="event.stopPropagation(); renameProgramInline(this.closest('.program-nav-item'))">{{ sp.name }}</span>
-    <button class="btn-delete-prog-inline"
-            onclick="event.stopPropagation(); var n=this.closest('.program-nav-item'); deleteProgram(n.dataset.programId, n.dataset.programName)"
-            {% if program.service_programs|length <= 1 %}disabled{% endif %}
-            title="Delete program">✕</button>
-  </div>
-  {% endfor %}
+  {% include '_preparation_nav.html' %}
 
 </aside>
 
@@ -1700,289 +1715,7 @@
 
 
   <!-- ── Service Programs (dynamic) ────────────────────────────────────── -->
-  {% for sp in program.service_programs %}
-  {% set sp_idx = namespace(n=0) %}
-  <div class="service-program" data-program-id="{{ sp.id }}" data-program-name="{{ sp.name }}">
-      <div class="program-items">
-        <div class="empty-state"{% if sp["items"] %} style="display:none"{% endif %}>No items yet. Add a Participant, Song, or Content item using the buttons below.</div>
-        {% for item in sp["items"] %}
-        {% set _type = item.get("type", "participant") %}
-        {% set _is_song = _type == "song" %}
-        {% set _is_content = _type == "content" %}
-        {% set _is_video = _type == "video" %}
-        {% set _is_image = _type == "image" %}
-        <div class="program-item{{ '' if item.get('enabled', True) else ' disabled' }}" data-index="{{ loop.index0 }}" data-item-type="{{ _type }}" data-item-id="{{ item.get('item_id', '') }}" id="{{ sp.id }}-item-{{ sp_idx.n }}">
-        {% set sp_idx.n = sp_idx.n + 1 %}
-          <div class="item-header" onclick="selectItem(this)">
-            <div class="drag-handle" draggable="true" onclick="event.stopPropagation()" title="Drag to reorder">⠿</div>
-            <div style="flex:1">
-              <div class="item-title-text">{{ item.get('part', '') if _is_song else item.title }}</div>
-              {% if _is_song %}
-                {% if item.get('hymn_number') %}<div class="item-detail-text">#{{ item.hymn_number }}{% if item.get('title') %} — {{ item.title }}{% endif %}</div>{% endif %}
-              {% elif _is_content %}
-                <div class="item-detail-text">{{ item.get('content','')[:60] }}</div>
-              {% elif _is_video %}
-                <div class="item-detail-text">Video{% if item.get('url') %} — {{ item['url'].split('/')[-1] }}{% endif %}</div>
-              {% elif _is_image %}
-                <div class="item-detail-text">Image{% if item.get('url') %} — {{ item['url'].split('/')[-1] }}{% endif %}</div>
-              {% else %}
-                {% if item.get('participant') %}<div class="item-detail-text">{{ item.participant }}</div>{% endif %}
-              {% endif %}
-            </div>
-            <span class="item-type-badge {{ 'badge-song' if _is_song else ('badge-content' if _is_content else ('badge-video' if _is_video else ('badge-image' if _is_image else 'badge-participant'))) }}">{{ 'Song' if _is_song else ('Content' if _is_content else ('Video' if _is_video else ('Image' if _is_image else 'Participant'))) }}</span>
-            <button class="duplicate-hint" onclick="event.stopPropagation();duplicateItem(this.closest('.program-item'))" title="Duplicate item">⧉</button>
-            <label class="item-enabled-toggle" onclick="event.stopPropagation()" title="Enable/disable this item">
-              <input type="checkbox" class="item-enabled" {{ 'checked' if item.get('enabled', True) else '' }}>
-            </label>
-            <button class="btn-live" onclick="event.stopPropagation();sendLive(this.closest('.program-item'))" title="Send to projection">▶ Live</button>
-            <div class="item-chevron">▼</div>
-            <button class="item-delete" onclick="event.stopPropagation();deleteItem(this)" title="Remove item">✕</button>
-            <div class="item-number">{{ loop.index }}</div>
-          </div>
-          <div class="item-body">
-            {% if _is_video %}
-            <div class="form-row single">
-              <div class="field">
-                <label>Title</label>
-                <input type="text" class="item-title" value="{{ item.title }}" placeholder="e.g. Welcome Slide">
-              </div>
-            </div>
-            <input type="text" class="media-search-input" style="margin-top:8px" placeholder="Search files…"
-                   oninput="filterMediaList(this.closest('.program-item'))">
-            <div class="field media-list-wrap" style="margin-top:8px">
-              <div class="media-list-header">
-                <label class="media-select-all-label">
-                  <input type="checkbox" class="media-select-all"
-                         onchange="toggleSelectAllMedia(this.closest('.program-item'), this.checked)">
-                  Video Files
-                </label>
-                <div class="media-usage-meter">
-                  <span class="media-usage-text"></span>
-                  <div class="media-usage-bar"><div class="media-usage-fill"></div></div>
-                  <a href="/settings" class="media-settings-link">Storage settings…</a>
-                </div>
-                <div class="media-list-header-actions">
-                  <div class="media-bulk-toolbar">
-                    <span class="media-bulk-info"></span>
-                    <button class="btn btn-ghost media-bulk-delete-btn" style="font-size:10px;padding:2px 8px"
-                            onclick="bulkDeleteVideos(this.closest('.program-item'))">Delete</button>
-                    <button class="btn btn-ghost media-bulk-export-btn" style="font-size:10px;padding:2px 8px"
-                            onclick="openExportModal(this.closest('.program-item'))">Export…</button>
-                  </div>
-                  <button class="btn btn-ghost" style="font-size:10px;padding:2px 8px"
-                          onclick="loadMediaListFor(this.closest('.program-item'), 'video')">↺ Refresh</button>
-                </div>
-              </div>
-              <div class="media-warn-banner">
-                <span class="media-warn-text"></span>
-                <button class="media-warn-export-btn"
-                        onclick="openExportModal(this.closest('.program-item'))">Export to USB…</button>
-                <a href="/settings" class="media-settings-link">Storage settings…</a>
-              </div>
-              <div class="media-file-list"></div>
-            </div>
-            <div class="field" style="margin-top:8px">
-              <label>Upload new file</label>
-              <input type="file" class="media-upload-input" accept="image/*,video/*"
-                     onchange="uploadMediaFor(this.closest('.program-item'), this.files[0])"
-                     style="color:var(--white);font-size:12px;">
-            </div>
-            <div class="field" style="margin-top:8px">
-              <label>Or paste URL</label>
-              <input type="text" class="item-media-url" value="{{ item.get('url','') }}"
-                     placeholder="https://… or /media/images/file.jpg"
-                     onfocus="this.select()"
-                     oninput="onMediaUrlInput(this.closest('.program-item'))">
-              <div class="yt-download-controls">
-                <select class="yt-quality-select">
-                  <option value="best">Best quality</option>
-                  <option value="1080p">1080p</option>
-                  <option value="720p">720p</option>
-                  <option value="480p">480p</option>
-                  <option value="360p">360p</option>
-                  <option value="audio">Audio only</option>
-                </select>
-                <button class="yt-download-btn" onclick="startYTDownload(this.closest('.program-item'))">↓ Download</button>
-              </div>
-              <div class="yt-progress-wrap">
-                <div class="yt-progress-bar"><div class="yt-progress-fill"></div></div>
-                <div class="yt-progress-info">Starting…</div>
-              </div>
-              <div class="platform-url-warning">
-                <span class="platform-warn-icon">⚠</span>
-                <span class="platform-warn-text">Streaming from platform URL</span>
-                <button class="btn-use-downloaded"
-                        onclick="_useDownloadedVersion(this.closest('.program-item'))">Use downloaded ↓</button>
-              </div>
-            </div>
-            <div class="media-selected-info" style="margin-top:6px;font-size:11px;color:var(--gold)">
-              {% if item.get('url') %}{{ item.get('media_type','').capitalize() }}: {{ item['url'].split('/')[-1] }}{% endif %}
-            </div>
-            <input type="hidden" class="item-media-type" value="{{ item.get('media_type','') }}">
-            <div class="media-video-options" style="margin-top:10px;{% if item.get('media_type') != 'video' %}display:none{% endif %}">
-              <label style="margin-bottom:6px">Playback options</label>
-              <div style="display:flex;gap:16px;flex-wrap:wrap;margin-top:4px">
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--white)">
-                  <input type="checkbox" class="media-opt-autoplay" {% if item.get('autoplay', True) %}checked{% endif %}> Autoplay
-                </label>
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--white)">
-                  <input type="checkbox" class="media-opt-loop" {% if item.get('loop', False) %}checked{% endif %}> Loop
-                </label>
-                <label style="display:flex;align-items:center;gap:6px;font-size:12px;text-transform:none;letter-spacing:0;color:var(--white)">
-                  <input type="checkbox" class="media-opt-mute" {% if item.get('mute', False) %}checked{% endif %}> Mute
-                </label>
-              </div>
-            </div>
-            <input type="hidden" class="lyrics-key" value="">
-            {% elif _is_image %}
-            <div class="form-row single">
-              <div class="field">
-                <label>Title</label>
-                <input type="text" class="item-title" value="{{ item.title }}" placeholder="e.g. Background Image">
-              </div>
-            </div>
-            <input type="text" class="media-search-input" style="margin-top:8px" placeholder="Search files…"
-                   oninput="filterMediaList(this.closest('.program-item'))">
-            <div class="field" style="margin-top:8px">
-              <div class="media-list-header">
-                <label>Image Files</label>
-                <button class="btn btn-ghost" style="font-size:10px;padding:2px 8px"
-                        onclick="loadMediaListFor(this.closest('.program-item'), 'image')">↺ Refresh</button>
-              </div>
-              <div class="media-file-list"></div>
-            </div>
-            <div class="field" style="margin-top:8px">
-              <label>Upload new image</label>
-              <input type="file" class="media-upload-input" accept="image/*"
-                     onchange="uploadMediaFor(this.closest('.program-item'), this.files[0])"
-                     style="color:var(--white);font-size:12px;">
-            </div>
-            <div class="field" style="margin-top:8px">
-              <label>Or paste URL</label>
-              <input type="text" class="item-media-url" value="{{ item.get('url','') }}"
-                     placeholder="https://… or /media/images/file.jpg"
-                     onfocus="this.select()"
-                     oninput="onMediaUrlInput(this.closest('.program-item'))">
-            </div>
-            <div class="media-selected-info" style="margin-top:6px;font-size:11px;color:var(--gold)">
-              {% if item.get('url') %}Image: {{ item['url'].split('/')[-1] }}{% endif %}
-            </div>
-            <input type="hidden" class="lyrics-key" value="">
-            {% elif _is_song %}
-            <div class="field" style="margin-bottom:8px">
-              <label>Part</label>
-              <input type="text" class="item-part" value="{{ item.get('part', '') }}" placeholder="e.g. Opening Song">
-            </div>
-            <input type="hidden" class="item-title" value="{{ item.title }}">
-            <input type="hidden" class="item-hymn"  value="{{ item.get('hymn_number', '') }}">
-            {% else %}
-            <div class="participant">
-              <div class="role-label">Title</div>
-              <input type="text" class="item-title" value="{{ item.title }}">
-            </div>
-            {% if not _is_video and not _is_image %}
-            <div class="participant" style="margin-top:8px">
-              <div class="role-label">Part</div>
-              {% if _is_content %}
-              {% set _pfs = item.get('part_font_size', 'md') %}
-              <div style="display:flex;gap:6px;align-items:center">
-                <input type="text" class="item-part" value="{{ item.get('part', '') }}" style="flex:1;min-width:0">
-                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'sm' }}" data-part-size="sm">S</button>
-                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'md' }}" data-part-size="md">M</button>
-                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'lg' }}" data-part-size="lg">L</button>
-                <button type="button" class="ctb-btn part-size-btn {{ 'active' if _pfs == 'xl' }}" data-part-size="xl">XL</button>
-                <input type="hidden" class="item-part-font-size" value="{{ _pfs }}">
-              </div>
-              {% else %}
-              <input type="text" class="item-part" value="{{ item.get('part', '') }}">
-              {% endif %}
-            </div>
-            {% endif %}
-            {% endif %}
-            {% if _is_content %}
-            <div class="field" style="margin-top:8px">
-              <label>Content</label>
-              {% set _fs = item.get('font_size', 'md') %}
-              {% set _ta = item.get('text_align', 'center') %}
-              <div class="content-toolbar">
-                <div class="content-toolbar-group">
-                  <span class="content-toolbar-label">Size</span>
-                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'sm' }}" data-size="sm">S</button>
-                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'md' }}" data-size="md">M</button>
-                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'lg' }}" data-size="lg">L</button>
-                  <button type="button" class="ctb-btn size-btn {{ 'active' if _fs == 'xl' }}" data-size="xl">XL</button>
-                </div>
-                <div class="content-toolbar-divider"></div>
-                <div class="content-toolbar-group">
-                  <span class="content-toolbar-label">Align</span>
-                  <button type="button" class="ctb-btn align-btn {{ 'active' if _ta == 'left' }}"   data-align="left">Left</button>
-                  <button type="button" class="ctb-btn align-btn {{ 'active' if _ta == 'center' }}" data-align="center">Ctr</button>
-                  <button type="button" class="ctb-btn align-btn {{ 'active' if _ta == 'right' }}"  data-align="right">Right</button>
-                </div>
-              </div>
-              <input type="hidden" class="item-font-size"  value="{{ _fs }}">
-              <input type="hidden" class="item-text-align" value="{{ _ta }}">
-              <textarea class="item-content" rows="3" placeholder="Free-form text displayed on the slide…" style="width:100%; resize:vertical; min-height:220px;background:var(--card); color:var(--white); border:1px solid var(--border); border-radius:6px; padding:8px; font-family:inherit; font-size:13px;">{{ item.get('content', '') }}</textarea>
-            </div>
-            {% elif not _is_song and not _is_video and not _is_image %}
-            <div class="participants">
-              <div class="participant">
-                <div class="role-label">Participant</div>
-                <input type="text" class="item-participant" value="{{ item.get('participant', '') }}" placeholder="Name">
-              </div>
-            </div>
-            {% endif %}
-            {% if _is_song %}
-            <div class="rule" style="margin:10px 0 8px;"></div>
-            <div class="lyrics-section">
-              <div class="lyrics-search-row">
-                <select class="item-hymn-lang hymn-lang-select" data-lang="{{ item.get('hymn_lang', 'en') }}"></select>
-                <input type="text" class="lyrics-query"
-                       placeholder="Hymn # or song title…"
-                       value="{{ ('#' ~ item.hymn_number|string ~ ' — ' ~ item.title) if (item.get('hymn_number') and item.get('title') and 'lyrics_key' in item) else (item.get('title', '') if item.get('lyrics_key', '').startswith('lib:') else (item.get('hymn_number', '') or item.get('lyrics_key', ''))) }}"
-                       oninput="hymnalSuggest(this)" onblur="closeSuggest(this)" onkeydown="hymnalSuggestKeydown(event, this)">
-                <div class="hymnal-suggest"></div>
-                <button class="btn btn-outline" onclick="searchLyrics(this)" style="height:38px; white-space:nowrap">Search Lyrics</button>
-                <button class="btn btn-ghost"   onclick="clearLyrics(this)"  style="height:38px; font-size:12px">Clear</button>
-                <span class="lyrics-status-text {% if 'lyrics_key' in item %}ok{% endif %}"
-                  {% if 'lyrics_key' in item %}
-                    onclick="openLyricsModal('{{ item['lyrics_key'] }}', '{{ item.get('hymn_number','') }}')"
-                  {% endif %}>
-                  {% if "lyrics_key" in item %}{% if item["lyrics_key"].startswith('lib:') %}✓ Library — {{ item["lyrics_key"].split(':')[1] if item["lyrics_key"].split(':')|length > 1 else item["lyrics_key"] }}{% else %}✓ Lyrics saved ({{ item["lyrics_key"] }}){% endif %}{% endif %}
-                </span>
-              </div>
-              <input type="hidden" class="lyrics-key" value="{{ item['lyrics_key'] if 'lyrics_key' in item else '' }}">
-            </div>
-            <div class="lyrics-display"></div>
-            {% else %}
-            <input type="hidden" class="lyrics-key" value="">
-            {% endif %}
-            {% set _allotted_defaults = {'song': 4, 'prayer': 3, 'content': 5, 'participant': 5, 'media': 5} %}
-            <div class="timed-row">
-              <label class="timed-label">
-                <input type="checkbox" class="item-timed" {{ 'checked' if item.get('timed', True) else '' }}>
-                Timed
-              </label>
-              <input type="number" class="item-allotted" min="1" max="120"
-                value="{{ item.get('allotted_minutes') or _allotted_defaults.get(item.get('type', 'participant'), 5) }}"
-                title="Allotted minutes"
-                {{ '' if item.get('timed', True) else 'disabled' }}>
-              <span class="timed-unit">min</span>
-            </div>
-          </div>
-        </div>
-        {% endfor %}
-      </div>
-      <div class="items-add-bar">
-        <button onclick="addProgramItem('{{ sp.id }}', 'participant')">+ Participant</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'song')">+ Song</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'content')">+ Content</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'video')">+ Video</button>
-        <button onclick="addProgramItem('{{ sp.id }}', 'image')">+ Image</button>
-      </div>
-  </div>
-  {% endfor %}
-
+  {% include '_preparation_programs.html' %}
 
 </div><!-- /container -->
 </div><!-- /main-content -->
@@ -2113,7 +1846,128 @@
 
 <script src="/static/socket.io.js?v=2"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script type="application/json" id="preparation-state">{{ preparation_state|tojson }}</script>
 <script>
+  let _prepMeta = JSON.parse(document.getElementById('preparation-state').textContent);
+  let _prepPaused = false;
+  let _prepDirty = false;
+  let _prepWrites = Promise.resolve();
+  let _prepPending = null;
+  const _prepOwnRequests = new Set();
+  const _prepLockBusy = new Set();
+  window.addEventListener('beforeunload', event => {
+    if (_prepMeta && (_prepDirty || _prepPending)) { event.preventDefault(); event.returnValue = ''; }
+  });
+
+  function preparationId() {
+    const bytes = crypto.getRandomValues(new Uint8Array(16));
+    bytes[6] = (bytes[6] & 15) | 64;
+    bytes[8] = (bytes[8] & 63) | 128;
+    const hex = [...bytes].map(n => n.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
+  }
+
+  function preparationPause(message, openReview = true) {
+    _prepPaused = true;
+    clearTimeout(_autoSaveTimer);
+    showPreparationNotice(message);
+    if (openReview) reviewPreparationChanges();
+  }
+
+  function preparationMutation(url, method, body, retry = null) {
+    let conflicts = 0;
+    const operation = async () => {
+      if (_prepPaused) throw new Error('Preparation is paused. Review changes before saving.');
+      const key = retry?.key || preparationId(), createdAt = retry?.createdAt || new Date().toISOString();
+      const documentRevision = retry?.documentRevision ?? _prepMeta.document_revision;
+      const storeId = retry?.storeId || _prepMeta.store_id;
+      if (storeId !== _prepMeta.store_id) throw new Error('Church host changed. Reload to continue.');
+      _prepOwnRequests.add(key);
+      if (_prepOwnRequests.size > 64) _prepOwnRequests.delete(_prepOwnRequests.values().next().value);
+      _prepPending = {key, createdAt, body, url, method, documentRevision, storeId};
+      let response;
+      try {
+        response = await fetch(url, {method, headers: {
+          'Content-Type': 'application/json',
+          'X-Preparation-Store': storeId,
+          'X-Preparation-Revision': String(documentRevision),
+          'Idempotency-Key': key, 'X-Preparation-Created-At': createdAt,
+        }, body: body == null ? undefined : JSON.stringify(body)});
+      } catch (error) {
+        preparationPause('Save outcome unknown. Unsaved input is retained. Check the saved request before retrying.');
+        throw error;
+      }
+      const data = await response.json();
+      if (!response.ok) {
+        const message = data.error?.message || 'Preparation save failed.';
+        if (response.status === 409 && data.error?.code === 'document_conflict' && conflicts++ < 5 && !retry) {
+          _prepPending = null;
+          const snapshot = await preparationSnapshot();
+          if (url === '/api/program') body = mergePreparationEdits(preparationBase, body, preparationDocument(snapshot.document), true);
+          _prepMeta = {store_id:snapshot.store_id,document_revision:snapshot.document_revision,program_meta:snapshot.program_meta,
+            cloud_editing_allowed:snapshot.cloud_editing_allowed};
+          return operation();
+        }
+        if ([401, 403, 423, 428, 504, 507].includes(response.status)) preparationPause(message);
+        // 507 can follow replacement; retain request identity for reconciliation.
+        if (![504, 507].includes(response.status)) _prepPending = null;
+        throw new Error(message);
+      }
+      if (response.headers.get('X-Preparation-Store') !== _prepMeta.store_id) {
+        preparationPause('Church host changed. Reload to continue.');
+        throw new Error('Church host changed.');
+      }
+      _prepMeta.document_revision = Number(response.headers.get('X-Preparation-Revision'));
+      for (const [id, revision] of Object.entries(data.revisions || {})) {
+        if (_prepMeta.program_meta[id]) _prepMeta.program_meta[id].revision = revision;
+      }
+      _prepPending = null;
+      return data;
+    };
+    const result = _prepWrites.then(operation);
+    _prepWrites = result.catch(() => {});
+    return result;
+  }
+
+  async function toggleRemoteLock(button) {
+    if (!_prepMeta || _prepPaused) return;
+    const id = button.closest('.service-program').dataset.programId;
+    if (_prepLockBusy.has(id)) return;
+    _prepLockBusy.add(id);
+    const currentButton = () => [...document.querySelectorAll('.service-program')].find(node => node.dataset.programId === id)?.querySelector('.preparation-lock');
+    button.disabled = true;
+    try {
+      await autoSaveNow();
+      const response = await fetch('/api/preparation/programs', {cache: 'no-store'});
+      if (!response.ok) throw new Error('Cannot read current program lock.');
+      const listing = await response.json();
+      if (listing.store_id !== _prepMeta.store_id || listing.document_revision !== _prepMeta.document_revision) {
+        preparationPause('Program changed. Review the latest version before changing its lock.');
+        return;
+      }
+      const program = listing.programs.find(p => p.id === id);
+      if (!program) throw new Error('Program no longer exists.');
+      const result = await preparationMutation(`/api/preparation/programs/${encodeURIComponent(id)}/lock`, 'PUT', {
+        expected_revision: program.revision, locked: !program.locked,
+      });
+      _prepMeta.program_meta[id] = result;
+      const shown = currentButton();
+      if (shown) shown.textContent = result.locked ? 'Allow remote preparation' : 'Lock remote preparation';
+      toast(result.locked ? 'Remote preparation locked' : 'Remote preparation allowed', 'success');
+    } catch (error) { toast(error.message, 'error'); }
+    finally { _prepLockBusy.delete(id); button.disabled = false; const shown = currentButton(); if (shown) shown.disabled = false; }
+  }
+  async function toggleCloudEditing(button) {
+    button.disabled = true;
+    try {
+      const result = await preparationMutation('/api/preparation/cloud-editing', 'PUT', {
+        allowed: _prepMeta.cloud_editing_allowed === false,
+      });
+      _prepMeta.cloud_editing_allowed = result.cloud_editing_allowed;
+      updateCloudEditingToggle();
+    } catch (error) { toast(error.message, 'error'); }
+    finally { button.disabled = false; }
+  }
   // ── Add new program item from sidebar buttons ─────────────────────────────
   function addProgramItem(programId, type) {
     const spEl    = document.querySelector(`.service-program[data-program-id="${programId}"]`);
@@ -2121,7 +1975,7 @@
     if (!itemsEl) return;
 
     const count  = itemsEl.querySelectorAll(".program-item").length;
-    const itemId = `${programId}-${String(count + 1).padStart(3, "0")}`;
+    const itemId = preparationId();
     const domId  = `${programId}-item-${count}`;
     const num    = count + 1;
 
@@ -2330,7 +2184,7 @@
     bodyInner += `
       <div class="timed-row">
         <label class="timed-label"><input type="checkbox" class="item-timed" checked> Timed</label>
-        <input type="number" class="item-allotted" min="1" max="120" value="${_defMins}" title="Allotted minutes">
+        <input type="number" class="item-allotted" min="1" max="240" value="${_defMins}" title="Allotted minutes">
         <span class="timed-unit">min</span>
       </div>`;
 
@@ -2387,6 +2241,7 @@
     // Open the new item in edit mode
     selectItem(domId);
     _populateLangSelects();
+    if (_prepMeta) scheduleAutoSave();
   }
 
   // ── Content item formatting toolbar ───────────────────────────────────────
@@ -2466,7 +2321,7 @@
     if (!itemsEl) { toast('Duplicate error: items container not found', 'error'); return; }
 
     const count  = itemsEl.querySelectorAll(".program-item").length;
-    const itemId = `${programId}-dup-${Date.now()}`;
+    const itemId = preparationId();
     const domId  = `${programId}-item-dup-${count}`;
 
     // Reuse body inner HTML from addProgramItem by cloning src's item-body
@@ -2547,7 +2402,7 @@
       if (id) item.item_id = id;
       item.timed = timed;
       item.enabled = enabled;
-      if (allotted_minutes) item.allotted_minutes = allotted_minutes;
+      item.allotted_minutes = allotted_minutes;
       return item;
     }
 
@@ -2557,9 +2412,9 @@
       const lyricsKey = el.querySelector(".lyrics-key")?.value     || "";
       const songPart  = el.querySelector(".item-part")?.value      || "";
       const item = { type: "song", title, hymn_lang };
-      if (hymn_num)  item.hymn_number = hymn_num;
-      if (lyricsKey) item.lyrics_key  = lyricsKey;
-      if (songPart)  item.part        = songPart;
+      item.hymn_number = hymn_num;
+      item.lyrics_key = lyricsKey;
+      item.part = songPart;
       return _base(item);
     } else if (type === "content") {
       const content         = el.querySelector(".item-content")?.value         || "";
@@ -2568,7 +2423,7 @@
       const part            = el.querySelector(".item-part")?.value            || "";
       const part_font_size  = el.querySelector(".item-part-font-size")?.value  || "md";
       const item = { type: "content", title, content, font_size, text_align };
-      if (part) { item.part = part; item.part_font_size = part_font_size; }
+      item.part = part; item.part_font_size = part_font_size;
       return _base(item);
     } else if (type === "video") {
       const url      = el.querySelector(".item-media-url")?.value.trim() || "";
@@ -2633,6 +2488,7 @@
           qInput.value = data.title || query;
           const disp = itemEl?.querySelector(".lyrics-display");
           if (disp) { disp.innerHTML = ""; delete disp.dataset.loaded; loadLyricsDisplay(itemEl); }
+          scheduleAutoSave();
           return;
         }
         const src = data.source === "cache" ? "cached" : "fetched from web";
@@ -2659,6 +2515,7 @@
         else if (hymnNum)         qInput.value = `#${hymnNum}`;
         const disp = itemEl?.querySelector(".lyrics-display");
         if (disp) { disp.innerHTML = ""; delete disp.dataset.loaded; loadLyricsDisplay(itemEl); }
+        scheduleAutoSave();
       } else {
         status.textContent = data.message || "No lyrics found";
         status.className = "lyrics-status-text err";
@@ -2695,6 +2552,7 @@
         outline.querySelector(".outline-title").textContent = partVal;
       }
     }
+    scheduleAutoSave();
   }
 
   // ── Collect full program from DOM ─────────────────────────────────────────
@@ -2706,7 +2564,7 @@
       service_programs.push({
         id:    spEl.dataset.programId,
         name:  spEl.dataset.programName,
-        time:  spEl.querySelector(".program-time")?.value || "",
+        time:  spEl.querySelector(".program-time")?.value ?? spEl.dataset.programTime ?? "",
         items,
       });
     });
@@ -2716,6 +2574,17 @@
       service_team.push({ role: inp.dataset.role, name: inp.value });
     });
 
+    if (_prepMeta) {
+      // Hidden legacy context has no editable controls in this operator layout.
+      // Omit it so a preparation autosave cannot clear church/date/team metadata.
+      const context = {};
+      for (const key of ['church','date','pianist','song_leader']) {
+        const input = document.getElementById(key);
+        if (input) context[key] = input.value;
+      }
+      if (document.querySelector('.member-name')) context.service_team = service_team;
+      return JSON.stringify({...context, service_programs});
+    }
     return JSON.stringify({
       church:           document.getElementById("church")?.value      || "",
       date:             document.getElementById("date")?.value        || "",
@@ -2849,6 +2718,20 @@
 
   function autoSaveNow() {
     clearTimeout(_autoSaveTimer);
+    if (_prepMeta) {
+      if (_prepPaused) { reviewPreparationChanges(); return Promise.reject(new Error('Preparation is paused. Unsaved changes retained.')); }
+      _prepDirty = true;
+      const body = JSON.parse(collectProgram());
+      const saved = preparationMutation('/api/program', 'POST', body).then(data => {
+        // Do not call buildSlideStrip: current live selection/playback stay snapshots.
+        _prepDirty = collectProgram() !== JSON.stringify(body);
+        window.dispatchEvent(new CustomEvent('preparation:saved', {detail:{body,result:data}}));
+        toast('Saved to local host', 'success');
+        return data;
+      });
+      saved.catch(error => toast(error.message, 'error'));
+      return saved;
+    }
     fetch("/api/program", {
       method:  "POST",
       headers: { "Content-Type": "application/json" },
@@ -2863,11 +2746,16 @@
   }
 
   function scheduleAutoSave() {
+    if (_prepMeta) _prepDirty = true;
     clearTimeout(_autoSaveTimer);
+    if (_prepPaused) return;
     _autoSaveTimer = setTimeout(autoSaveNow, 800);
   }
 
   document.getElementById("mainContainer").addEventListener("input", function(e) {
+    // Searching does not change the prepared item. Saving here replaces the
+    // search field with the persisted item before a result can be selected.
+    if (e.target.classList.contains("lyrics-query")) return;
     const item = e.target.closest(".program-item");
     if (!item) { scheduleAutoSave(); return; }
     delete item.dataset.new;
@@ -2901,7 +2789,9 @@
     if (e.target.classList.contains("item-participant")) syncItemHeader(item);
     scheduleAutoSave();
   });
-  document.getElementById("mainContainer").addEventListener("change", scheduleAutoSave);
+  document.getElementById("mainContainer").addEventListener("change", function(e) {
+    if (!e.target.classList.contains("lyrics-query")) scheduleAutoSave();
+  });
 
   // Escape key → close active item
   document.addEventListener("keydown", function(e) {
@@ -3129,6 +3019,18 @@
   // ── Delete program ──────────────────────────────────────────────────────
   async function deleteProgram(programId, programName) {
     if (!await _confirmDelete(`${programName}" and all its items`)) return;
+    if (_prepMeta) {
+      try {
+        await autoSaveNow();
+        await preparationMutation(`/api/programs/${encodeURIComponent(programId)}`, 'DELETE', null);
+        document.querySelector(`.program-nav-item[data-program-id="${CSS.escape(programId)}"]`)?.remove();
+        document.querySelector(`.service-program[data-program-id="${CSS.escape(programId)}"]`)?.remove();
+        delete _prepMeta.program_meta[programId];
+        // Prepared program removal never selects another live item/program.
+        toast('Program moved to Recently deleted', 'success');
+      } catch (error) { toast(error.message, 'error'); }
+      return;
+    }
     fetch(`/api/programs/${programId}`, { method: "DELETE" })
       .then(r => r.json())
       .then(data => {
@@ -4042,10 +3944,15 @@
 
     try {
       // Auto-save current form state first
-      await fetch("/api/program", { method: "POST", headers: {"Content-Type":"application/json"}, body: collectProgram() });
+      if (_prepMeta) await autoSaveNow();
+      else {
+        const saved = await fetch("/api/program", { method: "POST", headers: {"Content-Type":"application/json"}, body: collectProgram() });
+        if (!saved.ok) throw new Error('Save failed. Program was not added.');
+      }
 
-      const res  = await fetch("/api/program/add", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ name }) });
-      const data = await res.json();
+      const data = _prepMeta
+        ? await preparationMutation('/api/program/add', 'POST', {id: preparationId(), name})
+        : await (await fetch("/api/program/add", { method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify({ name }) })).json();
 
       if (data.status === "ok") {
         document.querySelectorAll('#slideStrip .strip-thumb').forEach(t => t.remove());
@@ -4263,6 +4170,7 @@
       const disp = programItem?.querySelector(".lyrics-display");
       if (disp) { disp.innerHTML = ""; delete disp.dataset.loaded; loadLyricsDisplay(programItem); }
       drop.classList.remove("open");
+      scheduleAutoSave();
       return;
     }
 
@@ -4594,8 +4502,8 @@
   });
 
   _socket.on('program:cloud:update', function () {
-    toast('Program updated from cloud — reloading…', 'success');
-    setTimeout(() => window.location.reload(), 1200);
+    if (_prepMeta) window.dispatchEvent(new Event('preparation:invalidate'));
+    else { toast('Program updated from cloud — reloading…', 'success'); setTimeout(() => window.location.reload(), 1200); }
   });
 
   function _updateAudioBadge(ch, audioState) {
@@ -5400,5 +5308,20 @@
   }
 </script>
 
+<dialog id="preparationReview" style="max-width:1000px;width:90%;background:#101a30;color:#f1f3f8;border:1px solid #d2ad52;border-radius:12px;">
+  <h2>Review preparation changes</h2>
+  <p>Review the latest saved program and your unsaved changes before continuing. Current live output keeps running.</p>
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:20px;">
+    <section><h3>Latest saved</h3><div id="preparationLatest"></div></section>
+    <section><h3>Your unsaved changes</h3><div id="preparationMine"></div></section>
+  </div>
+  <p id="preparationReviewError" role="alert"></p>
+  <button type="button" id="preparationRetry" hidden onclick="retryPreparationIntent()">Retry confirmed missing request</button>
+  <button type="button" onclick="reloadPreparationLatest()">Reload latest and discard my unsaved changes</button>
+  <button type="button" onclick="applyReviewedPreparation()">Apply reviewed changes to latest</button>
+  <button type="button" onclick="document.getElementById('preparationReview').close()">Cancel</button>
+</dialog>
+<script src="/static/preparation-merge.js"></script>
+<script src="/static/preparation-local.js"></script>
 </body>
 </html>
