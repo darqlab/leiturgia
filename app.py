@@ -438,6 +438,8 @@ def index():
     program = load_program()
     meta = program.get("_preparation")
     preparation_state = {key: meta[key] for key in ("store_id", "document_revision", "program_meta")} if meta else None
+    if preparation_state is not None:
+        preparation_state['cloud_editing_allowed'] = meta.get('cloud_editing_allowed', True)
     return render_template("index.html", program=program, preparation_state=preparation_state, server_ip=_server_ip())
 
 
@@ -477,6 +479,7 @@ def preparation_view():
     document = _preparation_call('read')
     meta = document['_preparation']
     state = {key: meta[key] for key in ('store_id', 'document_revision', 'program_meta')}
+    state['cloud_editing_allowed'] = meta.get('cloud_editing_allowed', True)
     return _preparation_response({**state, 'document': {k:v for k,v in document.items() if k != '_preparation'},
         'programs_html': render_template('_preparation_programs.html', program=document, preparation_state=state),
         'navigation_html': render_template('_preparation_nav.html', program=document)}, meta)
@@ -511,6 +514,19 @@ def preparation_revision():
         raise PreparationError(503, "store_invalid", "Preparation store is not initialized/enabled.")
     _, result, _ = _preparation_call("execute", "revision.get", {},
                                     actor={"source": "local", "id": "lan-operator"})
+    return _preparation_response(result, result)
+
+
+@app.route("/api/preparation/cloud-editing", methods=["PUT"])
+@operator_required
+def preparation_cloud_editing():
+    if not _preparation_active():
+        raise PreparationError(503, 'store_invalid', 'Preparation store is not initialized/enabled.')
+    intent = _preparation_intent()
+    data = _preparation_json()
+    if not isinstance(data, dict) or set(data) != {'allowed'}:
+        raise PreparationError(422, 'invalid_preparation', 'Expected Cloud editing permission.')
+    _, result, _ = _preparation_call('set_cloud_editing', data['allowed'], **intent)
     return _preparation_response(result, result)
 
 

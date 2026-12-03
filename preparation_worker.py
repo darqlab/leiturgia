@@ -31,7 +31,7 @@ class PreparationWorker:
             raise PreparationError(503, "host_busy", "Preparation command queue is full.") from None
         if not job["done"].wait(max(0, job["deadline"] - self.time.monotonic())):
             # A native file commit may still finish; its receipt is authoritative.
-            mutation = method in ("save_document", "set_lock", "execute_lan") or (method == "execute" and args and args[0] in WRITE_ACTIONS)
+            mutation = method in ("save_document", "set_lock", "set_cloud_editing", "execute_lan") or (method == "execute" and args and args[0] in WRITE_ACTIONS)
             raise PreparationError(504, "outcome_unknown" if mutation else "host_timeout",
                                    "Preparation command did not respond before its deadline.")
         if "error" in job:
@@ -58,7 +58,7 @@ class PreparationWorker:
         try:
             return await asyncio.wait_for(future, timeout=timeout)
         except asyncio.TimeoutError:
-            mutation = method in ('save_document', 'set_lock', 'execute_lan') or (method == 'execute' and args and args[0] in WRITE_ACTIONS)
+            mutation = method in ('save_document', 'set_lock', 'set_cloud_editing', 'execute_lan') or (method == 'execute' and args and args[0] in WRITE_ACTIONS)
             raise PreparationError(504, 'outcome_unknown' if mutation else 'host_timeout', 'Preparation command deadline elapsed.') from None
 
     def _run(self):
@@ -72,7 +72,7 @@ class PreparationWorker:
                 method = job["method"]
                 if method in {"read", "initialize", "write_legacy"}:
                     target = getattr(self.store, method)
-                elif method in {"execute", "save_document", "set_lock", "set_live_program", "execute_lan"}:
+                elif method in {"execute", "save_document", "set_lock", "set_cloud_editing", "set_live_program", "execute_lan"}:
                     target = getattr(self.service, method)
                 else:
                     raise PreparationError(403, "permission_denied", "Unsupported worker operation.")

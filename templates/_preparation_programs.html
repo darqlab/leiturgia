@@ -1,14 +1,6 @@
   {% for sp in program.service_programs %}
   {% set sp_idx = namespace(n=0) %}
   <div class="service-program" data-program-id="{{ sp.id }}" data-program-name="{{ sp.name }}" data-program-time="{{ sp.get('time', '') }}">
-    {% if preparation_state %}
-    <div class="preparation-lock-row" style="padding:10px;">
-      <span>Program may be updated by remote preparers while unlocked.</span>
-      <button type="button" class="btn btn-outline preparation-lock" onclick="toggleRemoteLock(this)">
-        {{ 'Allow remote preparation' if preparation_state.program_meta[sp.id].locked else 'Lock remote preparation' }}
-      </button>
-    </div>
-    {% endif %}
 
       <div class="program-items">
         <div class="empty-state"{% if sp["items"] %} style="display:none"{% endif %}>No items yet. Add a Participant, Song, or Content item using the buttons below.</div>

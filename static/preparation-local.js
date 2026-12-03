@@ -3,6 +3,12 @@ let preparationBase = _prepMeta ? JSON.parse(collectProgram()) : null;
 let preparationLatest = null;
 let preparationRefresh = null;
 
+function updateCloudEditingToggle(){
+  const button=document.getElementById('cloud-editing-toggle');
+  if(button){const allowed=_prepMeta.cloud_editing_allowed!==false;
+    button.textContent=allowed?'Block Cloud editing':'Allow Cloud editing';button.setAttribute('aria-pressed',String(allowed));}
+}
+
 function preparationDocument(document) {
   const roots=['church','date','pianist','song_leader'].filter(key=>window.document.getElementById(key));
   if (window.document.querySelector('.member-name')) roots.push('service_team');
@@ -72,7 +78,9 @@ function renderPreparationSnapshot(snapshot) {
     const input=document.getElementById(key);if(input)input.value=snapshot.document[key]||'';
   }
   document.querySelectorAll('.member-name').forEach(input=>{input.value=snapshot.document.service_team?.find(member=>member.role===input.dataset.role)?.name||'';});
-  _prepMeta={store_id:snapshot.store_id,document_revision:snapshot.document_revision,program_meta:snapshot.program_meta};
+  _prepMeta={store_id:snapshot.store_id,document_revision:snapshot.document_revision,program_meta:snapshot.program_meta,
+    cloud_editing_allowed:snapshot.cloud_editing_allowed};
+  updateCloudEditingToggle();
   _populateLangSelects();
   preparationBase=JSON.parse(collectProgram());
   _prepDirty=false;
@@ -88,11 +96,11 @@ function renderPreparationSnapshot(snapshot) {
 
 async function refreshLocalPreparation() {
   if (!_prepMeta || preparationRefresh || _prepPending) return;
-  if (_prepDirty) {preparationPause('Preparation changed. Review the latest version before saving your unsaved changes.');return;}
+  if (_prepDirty) return;
   preparationRefresh=(async()=>{
     try {
       const snapshot=await preparationSnapshot();
-      if (_prepDirty || _prepPending) {preparationPause('Preparation changed while you were editing. Your input is retained.');return;}
+      if (_prepDirty || _prepPending) return;
       if (!_prepPaused) renderPreparationSnapshot(snapshot);
     } catch(error) {showPreparationNotice(error.message);}
   })();
@@ -213,10 +221,14 @@ if (_prepMeta) {
   });
   const changed=event=>{
     if (event?.store_id && event.store_id!==_prepMeta.store_id) {preparationPause('Church host changed. Reload to continue.');return;}
+    if(typeof event?.cloud_editing_allowed==='boolean'){_prepMeta.cloud_editing_allowed=event.cloud_editing_allowed;updateCloudEditingToggle();}
+    if(event?.source==='cloud'&&event.kind!=='availability'){
+      const status=document.getElementById('cloud-update-status');
+      if(status){status.hidden=false;status.textContent='Cloud updated program · '+new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});}
+    }
     if (event?.request_id && _prepOwnRequests.has(event.request_id)) return;
     if (event?.document_revision<=_prepMeta.document_revision) return;
-    if (_prepDirty || _prepPending) preparationPause('Preparation changed. Review the latest version before saving. Your input is retained.');
-    else refreshLocalPreparation();
+    if (!_prepDirty && !_prepPending) refreshLocalPreparation();
   };
   _socket.on('preparation:changed',changed);
   window.addEventListener('preparation:invalidate',()=>changed(null));

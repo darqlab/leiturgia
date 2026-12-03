@@ -12,17 +12,19 @@
     }
     return result;
   }
-  function rows(base,mine,latest,idKey,mergeRow) {
+  function rows(base,mine,latest,idKey,mergeRow,localWins=false) {
     const b=new Map(base.map(row=>[row[idKey],row])), m=new Map(mine.map(row=>[row[idKey],row]));
     const l=new Map(latest.map(row=>[row[idKey],clone(row)]));
     for (const id of b.keys()) if (!m.has(id)) l.delete(id);
     for (const [id,row] of m) {
       if (!b.has(id)) {
-        if (l.has(id)) throw new Error('A new entry already exists. Check the saved request before applying it again.');
+        if (l.has(id) && !localWins) throw new Error('A new entry already exists. Check the saved request before applying it again.');
         l.set(id,clone(row));
       } else if (!same(row,b.get(id))) {
-        if (!l.has(id)) throw new Error('An entry you edited was removed. Keep your text and review it before creating a new entry.');
-        l.set(id,mergeRow(b.get(id),row,l.get(id)));
+        if (!l.has(id)) {
+          if (!localWins) throw new Error('An entry you edited was removed. Keep your text and review it before creating a new entry.');
+          l.set(id,clone(row));
+        } else l.set(id,mergeRow(b.get(id),row,l.get(id)));
       }
     }
     const orderChanged=!same(base.map(row=>row[idKey]),mine.map(row=>row[idKey]));
@@ -31,13 +33,13 @@
     const seen=new Set();
     return order.filter(id=>l.has(id)&&!seen.has(id)&&seen.add(id)).map(id=>l.get(id));
   }
-  function merge(base,mine,latest) {
+  function merge(base,mine,latest,localWins=false) {
     const result=fields(base,mine,latest,['service_programs']);
     result.service_programs=rows(base.service_programs,mine.service_programs,latest.service_programs,'id',(b,m,l)=>{
       const row=fields(b,m,l,['id','items']);
-      row.items=rows(b.items,m.items,l.items,'item_id',(b,m,l)=>fields(b,m,l,['item_id']));
+      row.items=rows(b.items,m.items,l.items,'item_id',(b,m,l)=>fields(b,m,l,['item_id']),localWins);
       return row;
-    });
+    },localWins);
     return result;
   }
   if (typeof module !== 'undefined' && module.exports) module.exports=merge;

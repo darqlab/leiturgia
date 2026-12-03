@@ -66,6 +66,8 @@
     .logo-text { font-family: 'Cormorant Garamond', serif; font-size: 20px; font-weight: 600; letter-spacing: 0.02em; }
     .logo-text span { color: var(--gold); }
     .header-actions { display: flex; gap: 6px; align-items: center; }
+    .hdr-cloud-btn { width:auto!important; padding:0 10px; white-space:nowrap; font-size:11px; }
+    .cloud-update-status { max-width:210px; color:var(--gold); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
     .hdr-icon-btn {
       width: 34px; height: 34px;
       display: flex; align-items: center; justify-content: center;
@@ -1604,6 +1606,13 @@
     <div class="logo-text">Lei<span>turgia</span></div>
   </div>
   <div class="header-actions">
+    {% if preparation_state %}
+    <span id="cloud-update-status" class="cloud-update-status" role="status" aria-live="polite" hidden></span>
+    <button type="button" class="hdr-icon-btn hdr-cloud-btn" id="cloud-editing-toggle" onclick="toggleCloudEditing(this)"
+      aria-pressed="{{ 'true' if preparation_state.cloud_editing_allowed else 'false' }}">
+      {{ 'Block Cloud editing' if preparation_state.cloud_editing_allowed else 'Allow Cloud editing' }}
+    </button>
+    {% endif %}
     <!-- Open main display (ch1) -->
     <a href="/ch1" target="_blank" class="hdr-icon-btn hdr-display-btn" title="Open main display (ch1)">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -1866,6 +1875,7 @@
   }
 
   function preparationMutation(url, method, body, retry = null) {
+    let conflicts = 0;
     const operation = async () => {
       if (_prepPaused) throw new Error('Preparation is paused. Review changes before saving.');
       const key = retry?.key || preparationId(), createdAt = retry?.createdAt || new Date().toISOString();
@@ -1890,7 +1900,15 @@
       const data = await response.json();
       if (!response.ok) {
         const message = data.error?.message || 'Preparation save failed.';
-        if ([401, 403, 409, 423, 428, 504, 507].includes(response.status)) preparationPause(message);
+        if (response.status === 409 && data.error?.code === 'document_conflict' && conflicts++ < 5 && !retry) {
+          _prepPending = null;
+          const snapshot = await preparationSnapshot();
+          if (url === '/api/program') body = mergePreparationEdits(preparationBase, body, preparationDocument(snapshot.document), true);
+          _prepMeta = {store_id:snapshot.store_id,document_revision:snapshot.document_revision,program_meta:snapshot.program_meta,
+            cloud_editing_allowed:snapshot.cloud_editing_allowed};
+          return operation();
+        }
+        if ([401, 403, 423, 428, 504, 507].includes(response.status)) preparationPause(message);
         // 507 can follow replacement; retain request identity for reconciliation.
         if (![504, 507].includes(response.status)) _prepPending = null;
         throw new Error(message);
@@ -1938,6 +1956,17 @@
       toast(result.locked ? 'Remote preparation locked' : 'Remote preparation allowed', 'success');
     } catch (error) { toast(error.message, 'error'); }
     finally { _prepLockBusy.delete(id); button.disabled = false; const shown = currentButton(); if (shown) shown.disabled = false; }
+  }
+  async function toggleCloudEditing(button) {
+    button.disabled = true;
+    try {
+      const result = await preparationMutation('/api/preparation/cloud-editing', 'PUT', {
+        allowed: _prepMeta.cloud_editing_allowed === false,
+      });
+      _prepMeta.cloud_editing_allowed = result.cloud_editing_allowed;
+      updateCloudEditingToggle();
+    } catch (error) { toast(error.message, 'error'); }
+    finally { button.disabled = false; }
   }
   // ── Add new program item from sidebar buttons ─────────────────────────────
   function addProgramItem(programId, type) {

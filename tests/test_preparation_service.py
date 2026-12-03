@@ -28,6 +28,32 @@ def test_remote_action_boundary_rejects_controls(store, action):
     reject(store, action, {}, "permission_denied")
 
 
+def test_host_cloud_editing_toggle_blocks_all_remote_writes_and_keeps_local_available(store):
+    service = PreparationService(store)
+    params = intent(store)
+    local_intent = {k: params[k] for k in ('store_id', 'request_id', 'created_at')}
+    service.set_cloud_editing(False, **local_intent)
+    assert PreparationService(PreparationStore(store.path, clock=lambda: NOW)).execute(
+        'program.list', {}, actor=ACTOR)[1]['cloud_editing_allowed'] is False
+    from preparation_service import WRITE_ACTIONS
+    for action in WRITE_ACTIONS:
+        reject(store, action, {}, 'cloud_editing_blocked')
+    local = {'source': 'local', 'id': 'lan-operator'}
+    assert service.execute('program.update', payload(), **intent(store, actor=local))[1]['revision'] == 2
+    params = intent(store)
+    service.set_cloud_editing(True, **{k: params[k] for k in ('store_id','request_id','created_at')})
+    assert service.execute('program.update', payload(revision=2), **intent(store))[1]['revision'] == 3
+
+
+def test_local_can_delete_selected_program_while_cloud_cannot(store):
+    service = PreparationService(store)
+    service.set_live_program('service')
+    reject(store, 'program.delete', {'id':'service','expected_revision':1}, 'active_program')
+    local = {'source':'local','id':'lan-operator'}
+    service.execute('program.delete', {'id':'service','expected_revision':1}, **intent(store, actor=local))
+    assert store.read()['_preparation']['in_use_program_id'] is None
+
+
 @pytest.mark.parametrize("action,body", [("program.update", payload()), ("program.delete", {"id": "service", "expected_revision": 1}),
     ("program.create", {"id": str(uuid.uuid4()), "program": {"name": "New", "time": "", "items": []}})])
 def test_viewer_cannot_mutate(store, action, body):

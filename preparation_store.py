@@ -192,6 +192,8 @@ class PreparationStore:
                 raise ValueError("invalid metadata")
             if not (isinstance(meta["history"], list)):
                 raise ValueError("invalid metadata")
+            if type(meta.get("cloud_editing_allowed", True)) is not bool:
+                raise ValueError("invalid cloud editing permission")
             if not (set(meta["program_meta"]) == {p["id"] for p in document["service_programs"]}):
                 raise ValueError("invalid metadata")
             for entry in meta["program_meta"].values():

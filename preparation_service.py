@@ -35,6 +35,7 @@ class PreparationService:
         program = cls._program(document, program_id)
         meta = document["_preparation"]
         return {"store_id": meta["store_id"], "document_revision": meta["document_revision"],
+                "cloud_editing_allowed": meta.get("cloud_editing_allowed", True),
                 "program": deepcopy(program), **deepcopy(meta["program_meta"][program_id]),
                 "in_use": cls._in_use(document) == program_id}
 
@@ -42,6 +43,7 @@ class PreparationService:
     def listing(cls, document):
         meta = document["_preparation"]
         return {"store_id": meta["store_id"], "document_revision": meta["document_revision"],
+                "cloud_editing_allowed": meta.get("cloud_editing_allowed", True),
                 "context": {key: deepcopy(document.get(key, "")) for key in ("church", "date", "pianist", "song_leader")},
                 "programs": [{"id": p["id"], "name": p.get("name", ""), "time": p.get("time", ""),
                               "item_count": len(p["items"]), **deepcopy(meta["program_meta"][p["id"]]),
@@ -92,6 +94,7 @@ class PreparationService:
         if action == "revision.get":
             object_fields(payload, set())
             return {"store_id": meta["store_id"], "document_revision": meta["document_revision"],
+                    "cloud_editing_allowed": meta.get("cloud_editing_allowed", True),
                     "in_use_program_id": self._in_use(document)}
         if action == "program.get":
             object_fields(payload, {"id"}, {"id"})
@@ -125,11 +128,14 @@ class PreparationService:
         meta = document["_preparation"]
         return {"v": 1, "type": "changed", "store_id": meta["store_id"],
                 "document_revision": meta["document_revision"], "program_ids": ids,
+                "cloud_editing_allowed": meta.get("cloud_editing_allowed", True),
                 "request_id": request_id, "source": source, "kind": kind}
 
     def _apply(self, action, payload, document, now, actor, request_id):
         meta = document["_preparation"]
         remote = actor["source"] == "cloud"
+        if remote and not meta.get("cloud_editing_allowed", True):
+            raise PreparationError(423, "cloud_editing_blocked", "Cloud editing is blocked by the local operator.")
         status, kind = 200, "content"
         program_id = payload.get("id") if isinstance(payload, dict) else None
         if action in {"program.update", "program.delete", "program.duplicate", "program.readiness", "lock.set"}:
@@ -159,7 +165,7 @@ class PreparationService:
         elif action == "program.delete":
             if len(document["service_programs"]) <= 1:
                 raise PreparationError(409, "last_program", "Keep at least one program.")
-            if self._in_use(document) == program_id:
+            if remote and self._in_use(document) == program_id:
                 raise PreparationError(409, "active_program", "The selected live program cannot be deleted.")
             meta["trash"] = {pid: entry for pid, entry in meta["trash"].items()
                              if parse_utc(entry["expires_at"]) > parse_utc(now)}
@@ -170,6 +176,8 @@ class PreparationService:
                 "expires_at": utc_string(parse_utc(now) + timedelta(days=30))}
             document["service_programs"] = [p for p in document["service_programs"] if p["id"] != program_id]
             del meta["program_meta"][program_id]
+            if self._in_use(document) == program_id:
+                meta["in_use_program_id"] = None
             ids, kind = [program_id], "delete"
         elif action == "program.reorder":
             object_fields(payload, {"expected_document_revision", "ids"}, {"expected_document_revision", "ids"})
@@ -276,6 +284,27 @@ class PreparationService:
             self.store._write(document)
         return self._event(document, [program_id] if program_id else [], None, "local", "availability")
 
+    def set_cloud_editing(self, allowed, *, store_id, request_id, created_at):
+        """LAN-only host permission, serialized against every remote commit."""
+        if type(allowed) is not bool:
+            invalid("Cloud editing permission must be a boolean.")
+        actor = {"source": "local", "id": "lan-operator"}
+        def apply(document, now):
+            meta = document["_preparation"]
+            meta["cloud_editing_allowed"] = allowed
+            # The single host switch replaces older per-program UI locks.
+            if allowed:
+                for pm in meta["program_meta"].values():
+                    if pm["locked"]:
+                        pm["locked"] = False
+                        pm["revision"] += 1
+            meta["document_revision"] += 1
+            result = {"store_id": meta["store_id"], "document_revision": meta["document_revision"],
+                      "cloud_editing_allowed": allowed}
+            return 200, result, self._event(document, list(meta["program_meta"]), request_id, "local", "permission")
+        return self.store.mutate(action="cloud_editing.set", actor=actor, payload={"allowed": allowed},
+            store_id=store_id, request_id=request_id, created_at=created_at, apply=apply)
+
     def save_document(self, incoming, *, expected_document_revision, store_id, request_id, created_at):
         """LAN full-document adapter; checks revision before merging ANY collected fields."""
         from preparation_schema import merge_local_document
@@ -289,7 +318,7 @@ class PreparationService:
             new = {p["id"]: p for p in merged["service_programs"]}
             removed = set(old) - set(new)
             if self._in_use(document) in removed:
-                raise PreparationError(409, "active_program", "The selected live program cannot be deleted.")
+                meta["in_use_program_id"] = None
             meta["trash"] = {pid: entry for pid, entry in meta["trash"].items()
                              if parse_utc(entry["expires_at"]) > parse_utc(now)}
             if len(meta["trash"]) + len(removed) > 100:

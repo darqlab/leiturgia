@@ -61,7 +61,7 @@ stale = client.post('/api/program', json=body, headers=headers())
 assert stale.status_code == 409 and stale.json['error']['code'] == 'document_conflict'
 assert client.get('/api/preparation/revision').json['document_revision'] == 2
 page = client.get('/')
-assert page.status_code == 200 and b'Lock remote preparation' in page.data
+assert page.status_code == 200 and b'Block Cloud editing' in page.data
 (runtime / 'operator.html').write_bytes(page.data)
 lock = client.put('/api/preparation/programs/service/lock', json={'expected_revision': 1, 'locked': True}, headers=headers(2))
 assert lock.status_code == 200 and lock.json['locked'] is True
@@ -73,8 +73,9 @@ assert client.post('/api/program/add', json={'id': pid, 'name': 'New'}, headers=
 assert len(store.read()['service_programs']) == 3
 # Selected program safety is serialized with delete without touching live controls.
 local._preparation_call('set_live_program', 'service')
-assert client.delete('/api/programs/service', headers=headers(4)).json['error']['code'] == 'active_program'
-removed = client.delete('/api/programs/' + pid, headers=headers(4))
+assert client.delete('/api/programs/service', headers=headers(4)).status_code == 200
+assert store.read()['_preparation']['in_use_program_id'] is None
+removed = client.delete('/api/programs/' + pid, headers=headers(5))
 assert removed.status_code == 200 and pid in store.read()['_preparation']['trash']
 assert client.post('/api/cloud/sync', json={'direction': 'cloud_to_pi'}).status_code == 410
 # Exercise waiting on cross-process flock in the real native worker, not eventlet hub.
@@ -127,6 +128,16 @@ settings = client.get('/settings')
 assert settings.status_code == 200 and 'preparationMode = true' in settings.text
 assert '/api/cloud/preparation-link' in settings.text
 assert client.get('/api/cloud/status').json['cloud_token'] == ''
+assert client.put('/api/preparation/cloud-editing', json={'allowed': False}).status_code == 403
+blocked = client.put('/api/preparation/cloud-editing', json={'allowed': False}, headers=headers())
+assert blocked.status_code == 200 and blocked.json['cloud_editing_allowed'] is False
+assert client.get('/api/preparation/programs').json['cloud_editing_allowed'] is False
+enabled = client.put('/api/preparation/cloud-editing', json={'allowed': True}, headers=headers())
+assert enabled.status_code == 200 and enabled.json['cloud_editing_allowed'] is True
+operator = client.get('/').text
+assert 'id="cloud-editing-toggle"' in operator and 'id="cloud-update-status"' in operator
+assert 'id="preparationNotice"' not in operator
+assert 'Refresh slide previews' not in operator
 (runtime / 'settings.html').write_text(settings.text)
 local._preparation_worker.close()
 print('HTTP/eventlet smoke: all assertions passed')
