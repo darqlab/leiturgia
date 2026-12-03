@@ -116,8 +116,6 @@
 
     /* ── Slide panel (LibreOffice Impress-style) ── */
     #preparationRetry[hidden] { display:none !important; }
-    #preparationNotice .btn { color:#302500; border-color:#8a722d; }
-    #preparationNotice .btn:hover { background:#ffdfa3; }
     .slide-panel {
       width: 220px;
       min-width: 220px;
@@ -1594,7 +1592,6 @@
       .item-header > div[style] { min-width:0; overflow-wrap:anywhere; }
       .lyrics-query { min-width:0; }
       .lyrics-search-row { flex-wrap:wrap; }
-      #preparationNotice button { margin-top:8px; }
       #preparationReview button { display:block; width:100%; margin:8px 0; white-space:normal; }
     }
   </style>
@@ -1705,12 +1702,6 @@
   </div>
 </div>
 
-<div id="preparationNotice" role="status" hidden style="padding:12px;background:#fff0bd;color:#302500;">
-  <span id="preparationNoticeText"></span>
-  <button type="button" class="btn btn-outline" onclick="reviewPreparationChanges()">Review changes</button>
-  <button type="button" class="btn btn-outline" id="preparationRetry" hidden onclick="retryPreparationIntent()">Retry confirmed missing request</button>
-  <button type="button" class="btn btn-outline" onclick="buildSlideStrip(_activeProgram)">Refresh slide previews</button>
-</div>
 <div class="container" id="mainContainer">
 
 
@@ -1867,11 +1858,11 @@
     return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
   }
 
-  function preparationPause(message) {
+  function preparationPause(message, openReview = true) {
     _prepPaused = true;
     clearTimeout(_autoSaveTimer);
-    document.getElementById('preparationNotice').hidden = false;
-    document.getElementById('preparationNoticeText').textContent = message;
+    showPreparationNotice(message);
+    if (openReview) reviewPreparationChanges();
   }
 
   function preparationMutation(url, method, body, retry = null) {
@@ -2699,7 +2690,7 @@
   function autoSaveNow() {
     clearTimeout(_autoSaveTimer);
     if (_prepMeta) {
-      if (_prepPaused) return Promise.reject(new Error('Preparation is paused. Unsaved changes retained.'));
+      if (_prepPaused) { reviewPreparationChanges(); return Promise.reject(new Error('Preparation is paused. Unsaved changes retained.')); }
       _prepDirty = true;
       const body = JSON.parse(collectProgram());
       const saved = preparationMutation('/api/program', 'POST', body).then(data => {
@@ -5296,6 +5287,7 @@
     <section><h3>Your unsaved changes</h3><div id="preparationMine"></div></section>
   </div>
   <p id="preparationReviewError" role="alert"></p>
+  <button type="button" id="preparationRetry" hidden onclick="retryPreparationIntent()">Retry confirmed missing request</button>
   <button type="button" onclick="reloadPreparationLatest()">Reload latest and discard my unsaved changes</button>
   <button type="button" onclick="applyReviewedPreparation()">Apply reviewed changes to latest</button>
   <button type="button" onclick="document.getElementById('preparationReview').close()">Cancel</button>

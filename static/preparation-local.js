@@ -25,8 +25,7 @@ async function preparationSnapshot() {
 }
 
 function showPreparationNotice(message) {
-  document.getElementById('preparationNotice').hidden=false;
-  document.getElementById('preparationNoticeText').textContent=message;
+  toast(message,'error');
 }
 
 function renderPreparationSnapshot(snapshot) {
@@ -81,7 +80,10 @@ function renderPreparationSnapshot(snapshot) {
   const liveId=_projItem?.dataset.itemId;
   const exists=liveId && snapshot.document.service_programs.some(program=>program.items.some(item=>item.item_id===liveId));
   if (liveId && !exists) showPreparationNotice('The live item was removed from the prepared program. Current output continues until you choose another item.');
-  else showPreparationNotice('Preparation updated from the local host. Current live output continues. Refresh slide previews when ready.');
+  if(activeProgram){
+    const strip=document.getElementById('slideStrip'),position=strip?.scrollLeft||0;
+    Promise.resolve(buildSlideStrip(activeProgram)).then(()=>{if(strip)strip.scrollLeft=position;});
+  }
 }
 
 async function refreshLocalPreparation() {
@@ -155,15 +157,18 @@ async function retryPreparationIntent() {
 
 async function reviewPreparationChanges() {
   if (!_prepMeta) return;
-  if (_prepDirty) preparationPause('Preparation is paused for review. Unsaved input is retained; apply reviewed changes or load the latest version before saving.');
+  const dialog=document.getElementById('preparationReview');
+  if(dialog.open)return;
+  if (_prepDirty) preparationPause('Preparation is paused for review. Unsaved input is retained; apply reviewed changes or load the latest version before saving.',false);
+  dialog.showModal();
+  document.getElementById('preparationReviewError').textContent='Loading the latest saved program…';
   try {
-    if (!await reconcilePreparationIntent()) return;
+    if (!await reconcilePreparationIntent()) {document.getElementById('preparationReviewError').textContent='The previous save must be resolved before applying another change.';return;}
     preparationLatest=await preparationSnapshot();
     preparationSummary(document.getElementById('preparationLatest'),preparationDocument(preparationLatest.document));
     preparationSummary(document.getElementById('preparationMine'),JSON.parse(collectProgram()));
     document.getElementById('preparationReviewError').textContent='';
-    document.getElementById('preparationReview').showModal();
-  } catch(error) {showPreparationNotice(error.message);}
+  } catch(error) {document.getElementById('preparationReviewError').textContent=error.message;}
 }
 
 async function reloadPreparationLatest() {
